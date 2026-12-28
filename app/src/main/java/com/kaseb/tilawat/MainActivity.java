@@ -4,72 +4,50 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
-import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import org.json.JSONArray;
+import androidx.webkit.WebViewAssetLoader;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-
+/**
+ * Light version: the web app is served over https://appassets.androidplatform.net so that
+ * service workers, Cache Storage and cross-origin fetches work exactly like they do on the web.
+ * Surahs are downloaded inside the app and then play offline.
+ */
 public class MainActivity extends Activity {
 
     private WebView web;
-    private String bundledJson = "[]";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        bundledJson = listBundledSurahs();
+        final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(true);
-        s.setAllowContentAccess(true);
+        s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-        web.setBackgroundColor(0xFFF6F4EE);
-        web.setWebViewClient(new WebViewClient());
-        web.addJavascriptInterface(new Bridge(), "AndroidApp");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return loader.shouldInterceptRequest(request.getUrl());
+            }
+        });
 
+        web.setBackgroundColor(0xFFF6F4EE);
         setContentView(web, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        web.loadUrl("file:///android_asset/index.html");
-    }
-
-    private String listBundledSurahs() {
-        List<Integer> nums = new ArrayList<>();
-        try {
-            String[] files = getAssets().list("audio");
-            if (files != null) {
-                for (String f : files) {
-                    if (f.endsWith(".mp3")) {
-                        String base = f.substring(0, f.length() - 4);
-                        try {
-                            nums.add(Integer.parseInt(base));
-                        } catch (NumberFormatException ignored) {
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        Collections.sort(nums);
-        return new JSONArray(nums).toString();
-    }
-
-    public class Bridge {
-        @JavascriptInterface
-        public String bundled() {
-            return bundledJson;
-        }
+        web.loadUrl("https://appassets.androidplatform.net/assets/index.html?inapp=1");
     }
 
     @Override

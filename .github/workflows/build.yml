@@ -29,28 +29,13 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
           echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
 
-      - name: Fetch all 114 surahs into the asset pack
-        run: |
-          mkdir -p surahs/src/main/assets/audio
-          # note: the archive item names surah 99 "99.mp3" (not zero-padded)
-          seq -f "%03g" 1 114 | grep -v '^099$' | xargs -P 8 -I{} sh -c 'curl -sSL --retry 3 --retry-delay 2 -o surahs/src/main/assets/audio/{}.mp3 "https://archive.org/download/Ahmad-Kaseb/{}.mp3"'
-          curl -sSL --retry 3 --retry-delay 2 -o surahs/src/main/assets/audio/99.mp3 "https://archive.org/download/Ahmad-Kaseb/99.mp3"
-          n=$(ls surahs/src/main/assets/audio/*.mp3 | wc -l)
-          total=$(du -cb surahs/src/main/assets/audio/*.mp3 | tail -1 | cut -f1)
-          echo "mp3 files: $n, total bytes: $total"
-          du -sh surahs/src/main/assets/audio
-          test "$n" -eq 114
-          test "$total" -gt 660000000
-          find surahs/src/main/assets/audio -name '*.mp3' -size -50k | tee /tmp/small.txt
-          test ! -s /tmp/small.txt
-
       - name: Install Gradle
         run: |
           curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
           unzip -q /tmp/gradle.zip -d "$HOME"
           echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
 
-      - name: Build release AAB (base + install-time asset pack)
+      - name: Build release AAB
         run: gradle --no-daemon -p . bundleRelease
 
       - name: Publish AAB as release asset
@@ -63,5 +48,5 @@ jobs:
           sha256sum tilawat-kaseb.aab
           gh release delete v4 --yes --cleanup-tag || true
           gh release create v4 tilawat-kaseb.aab \
-            --title "تلاوات الشيخ أحمد كاسب — AAB للنشر على Google Play" \
-            --notes "Android App Bundle: base صغير + install-time asset pack فيه ١١٤ سورة. موقّع بالمفتاح الدائم (v1+v2+v3)."
+            --title "تلاوات الشيخ أحمد كاسب — AAB خفيف للنشر على Google Play" \
+            --notes "النسخة الخفيفة للتطبيق (Android App Bundle): كل السور ظاهرة، وكل سورة بتتنزّل من جوه التطبيق وتشتغل أوفلاين. موقّعة بالمفتاح الدائم."

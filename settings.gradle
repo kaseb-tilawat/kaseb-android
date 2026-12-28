@@ -13,4 +13,3 @@ dependencyResolutionManagement {
 }
 rootProject.name = "kaseb-tilawat"
 include ":app"
-include ":surahs"
