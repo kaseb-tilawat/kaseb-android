@@ -161,6 +161,13 @@
     margin:10px 12px 0; padding:10px 12px; border-radius:10px; font-size:13px;
     background:#fdecec; color:#8a1c1c; border:1px solid #f3c9c9;
   }
+  .np{display:flex; align-items:center; gap:10px}
+  .pp{width:44px; height:44px; flex:0 0 44px; border:0; border-radius:50%; background:var(--gold); color:#17251f; font-size:17px; cursor:pointer; display:grid; place-items:center}
+  .pp:active{transform:scale(.96)}
+  .npcol{flex:1; min-width:0}
+  .seek{width:100%; -webkit-appearance:none; appearance:none; height:4px; border-radius:2px; background:#3c5a4b; outline:none; direction:ltr}
+  .seek::-webkit-slider-thumb{-webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:var(--gold); border:0}
+  .nptimes{display:flex; justify-content:space-between; font-size:11px; color:#bfd3c7; margin-top:4px; direction:ltr}
   .toast{
     position:fixed; left:50%; transform:translateX(-50%); bottom:150px; z-index:50;
     background:#17251f; color:#f4f1e6; font-size:13px; padding:10px 16px; border-radius:12px;
@@ -220,7 +227,13 @@
 
 <div id="player" class="player hidden">
   <div class="now"><b id="nowTitle">—</b><span id="nowMeta"></span></div>
-  <audio id="audio" controls preload="none" playsinline></audio>
+  <div class="np">
+    <button id="pp" class="pp" aria-label="تشغيل / إيقاف">▶</button>
+    <div class="npcol">
+      <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="التقدم">
+      <div class="nptimes"><span id="tcur">٠:٠٠</span><span id="tdur">—</span></div>
+    </div>
+  </div>
 </div>
 <div id="toast" class="toast"></div>
 
@@ -239,7 +252,78 @@ const srcOf = s => BASE + s.file.replace(/\.mp3$/, EXT);
 const AUDIO_CACHE = "kaseb-audio-v1";
 const TOTAL_MB = 669;
 
-const audio = document.getElementById("audio");
+const audio = (typeof window.AndroidApp !== "undefined") ? nativeAudio() : document.getElementById("audio");
+
+/* Native player bridge: MediaPlayer inside the app (seekable AssetFileDescriptor).
+   The page keeps the same tiny API it used with <audio>: src, play(), pause(),
+   currentTime, duration, and "ended"/"error" events. */
+function nativeAudio() {
+  const A = window.AndroidApp;
+  const subs = { ended: [], error: [] };
+  const ppBtn = document.getElementById("pp");
+  const seekEl = document.getElementById("seek");
+  const tcurEl = document.getElementById("tcur");
+  const tdurEl = document.getElementById("tdur");
+  let dur = 0, pos = 0, playing = false, dragging = false, curSrc = "";
+
+  const arD = d => String(d).replace(/[0-9]/g, c => "٠١٢٣٤٥٦٧٨٩"[c]);
+  const nfmt = s => {
+    s = Math.max(0, Math.floor(s));
+    const m = Math.floor(s / 60), hh = Math.floor(m / 60);
+    return hh > 0
+      ? arD(hh) + ":" + arD(String(m % 60).padStart(2, "0")) + ":" + arD(String(s % 60).padStart(2, "0"))
+      : arD(m) + ":" + arD(String(s % 60).padStart(2, "0"));
+  };
+  const emit = k => (subs[k] || []).slice().forEach(f => { try { f(); } catch (e) {} });
+
+  window.__nativeEnded = () => { playing = false; pos = dur; draw(); emit("ended"); };
+  window.__nativeError = () => { playing = false; draw(); emit("error"); };
+
+  function draw() {
+    if (ppBtn) ppBtn.textContent = playing ? "⏸" : "▶";
+    if (tdurEl) tdurEl.textContent = dur > 0 ? nfmt(dur / 1000) : "—";
+    if (tcurEl) tcurEl.textContent = nfmt(pos / 1000);
+    if (seekEl && !dragging) seekEl.value = dur > 0 ? String(Math.round(pos / dur * 1000)) : "0";
+  }
+  function poll() {
+    try {
+      const st = JSON.parse(A.state());
+      pos = st.pos; dur = st.dur; playing = st.playing;
+      draw();
+    } catch (e) {}
+  }
+  if (ppBtn) ppBtn.addEventListener("click", () => {
+    if (playing) { A.pause(); playing = false; } else { A.play(); playing = true; }
+    draw();
+  });
+  if (seekEl) {
+    seekEl.addEventListener("input", () => { dragging = true; });
+    seekEl.addEventListener("change", () => {
+      const target = Math.round(Number(seekEl.value) / 1000 * dur);
+      A.seekTo(target); pos = target; dragging = false; draw();
+    });
+  }
+  setInterval(poll, 250);
+  draw();
+
+  return {
+    get src() { return curSrc; },
+    set src(v) {
+      curSrc = v;
+      const m = /(\d+)\.(ogg|mp3)$/.exec(v || "");
+      if (m) A.open(parseInt(m[1], 10));
+      pos = 0; dur = 0; playing = false; draw();
+    },
+    play() { A.play(); playing = true; draw(); return Promise.resolve(); },
+    pause() { A.pause(); playing = false; draw(); },
+    get currentTime() { return pos / 1000; },
+    set currentTime(t) { A.seekTo(Math.round(t * 1000)); pos = Math.round(t * 1000); draw(); },
+    get duration() { return dur / 1000; },
+    get paused() { return !playing; },
+    addEventListener(k, f) { (subs[k] = subs[k] || []).push(f); },
+    removeEventListener(k, f) { subs[k] = (subs[k] || []).filter(x => x !== f); }
+  };
+}
 const listEl = document.getElementById("list");
 const errEl = document.getElementById("err");
 const player = document.getElementById("player");
@@ -367,6 +451,7 @@ function render() {
   const qNorm = norm(q).replace(/^(سورة|سوره)\s+/, "");
   const qEn = q.toLowerCase();
   const items = SURAHS.filter(s => {
+    if (APP && !bundledSet.has(s.n)) return false;
     if (filter === "fav" && !favs.includes(s.n)) return false;
     if (!q) return true;
     return norm(s.name).includes(qNorm) || s.en.toLowerCase().includes(qEn) || String(s.n) === qn;

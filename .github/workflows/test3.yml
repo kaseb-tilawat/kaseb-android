@@ -1,0 +1,81 @@
+name: test3-apk
+
+on:
+  push:
+    branches: [test3]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KS_PW: ${{ secrets.KS_PW }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore signing key
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.jks.enc -out "$RUNNER_TEMP/keystore.jks" -pass env:KS_PW
+          keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
+          echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -hide_banner -version | head -2
+
+      - name: Fetch three surahs (source mp3)
+        run: |
+          mkdir -p work/mp3
+          curl -sSL --retry 3 -o work/mp3/001.mp3 "https://archive.org/download/Ahmad-Kaseb/001.mp3"
+          curl -sSL --retry 3 -o work/mp3/108.mp3 "https://archive.org/download/Ahmad-Kaseb/108.mp3"
+          curl -sSL --retry 3 -o work/mp3/112.mp3 "https://archive.org/download/Ahmad-Kaseb/112.mp3"
+          ls -l work/mp3
+
+      - name: Encode to Opus mono 16 kbps
+        run: |
+          mkdir -p app/src/main/assets/audio
+          for f in work/mp3/*.mp3; do
+            b=$(basename "$f" .mp3)
+            ffmpeg -v error -y -i "$f" -c:a libopus -b:a 16k -vbr on -ac 1 -application audio "app/src/main/assets/audio/$b.ogg"
+          done
+          ls -l app/src/main/assets/audio
+          for o in app/src/main/assets/audio/*.ogg; do ffmpeg -v error -i "$o" -f null - || exit 1; done
+
+      - name: Set test versionCode 7
+        run: |
+          sed -i "s/versionCode [0-9]*/versionCode 7/; s/versionName '[^']*'/versionName '1.7-test'/" app/build.gradle
+          grep -n 'versionCode\|versionName' app/build.gradle
+
+      - name: Install Gradle
+        run: |
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Build test APK
+        run: gradle --no-daemon -p . assembleRelease
+
+      - name: Publish test APK
+        if: github.ref == 'refs/heads/test3'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-test3.apk
+          ls -l tilawat-kaseb-test3.apk
+          md5sum tilawat-kaseb-test3.apk
+          gh release delete test3 --yes --cleanup-tag || true
+          gh release create test3 tilawat-kaseb-test3.apk \
+            --title "نسخة تجريبية — ٣ سور" \
+            --notes "نسخة اختبار صغيرة: الفاتحة والإخلاص والكوثر، بمشغّل MediaPlayer الأصلي. نفس الحزمة com.kaseb.tilawat، versionCode 7."
