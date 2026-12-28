@@ -81,8 +81,8 @@ jobs:
           unzip -q /tmp/gradle.zip -d "$HOME"
           echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
 
-      - name: Build release AAB (all surahs inside)
-        run: gradle --no-daemon -p . bundleRelease
+      - name: Build release AAB and APK (all surahs inside)
+        run: gradle --no-daemon -p . bundleRelease assembleRelease
 
       - name: Publish AAB as release asset
         if: github.ref == 'refs/heads/main'
@@ -90,9 +90,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp app/build/outputs/bundle/release/app-release.aab tilawat-kaseb-full.aab
-          ls -l tilawat-kaseb-full.aab
-          md5sum tilawat-kaseb-full.aab
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-compact.apk
+          ls -l tilawat-kaseb-full.aab tilawat-kaseb-compact.apk
+          md5sum tilawat-kaseb-full.aab tilawat-kaseb-compact.apk
           gh release delete v6 --yes --cleanup-tag || true
-          gh release create v6 tilawat-kaseb-full.aab \
-            --title "تلاوات الشيخ أحمد كاسب — AAB كامل (١١٤ سورة جوه التطبيق)" \
-            --notes "كل السور جوه التطبيق بصوت مضغوط Opus mono 16kbps، بدون إنترنت وبدون أي طلب شبكة. موقّع بالمفتاح الدائم."
+          gh release create v6 tilawat-kaseb-full.aab tilawat-kaseb-compact.apk \
+            --title "تلاوات الشيخ أحمد كاسب — النسخة الكاملة المضغوطة" \
+            --notes "كل السور جوه التطبيق بصوت Opus mono 16kbps، بدون إنترنت وبدون أي طلب شبكة. AAB للـPlay وAPK للتجربة على الموبايل. موقّعين بالمفتاح الدائم."
