@@ -161,13 +161,12 @@
     margin:10px 12px 0; padding:10px 12px; border-radius:10px; font-size:13px;
     background:#fdecec; color:#8a1c1c; border:1px solid #f3c9c9;
   }
-  .np{display:flex; align-items:center; gap:10px}
+  .np{display:flex; align-items:center; gap:9px; direction:ltr}
   .pp{width:44px; height:44px; flex:0 0 44px; border:0; border-radius:50%; background:var(--gold); color:#17251f; font-size:17px; cursor:pointer; display:grid; place-items:center}
   .pp:active{transform:scale(.96)}
-  .npcol{flex:1; min-width:0}
-  .seek{width:100%; -webkit-appearance:none; appearance:none; height:4px; border-radius:2px; background:#3c5a4b; outline:none; direction:ltr}
+  .npt{font-size:11px; color:#bfd3c7; min-width:38px; text-align:center; font-variant-numeric:tabular-nums; letter-spacing:.5px}
+  .seek{flex:1; min-width:0; -webkit-appearance:none; appearance:none; height:4px; border-radius:2px; background:#3c5a4b; outline:none}
   .seek::-webkit-slider-thumb{-webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:var(--gold); border:0}
-  .nptimes{display:flex; justify-content:space-between; font-size:11px; color:#bfd3c7; margin-top:4px; direction:ltr}
   .toast{
     position:fixed; left:50%; transform:translateX(-50%); bottom:150px; z-index:50;
     background:#17251f; color:#f4f1e6; font-size:13px; padding:10px 16px; border-radius:12px;
@@ -229,10 +228,9 @@
   <div class="now"><b id="nowTitle">—</b><span id="nowMeta"></span></div>
   <div class="np">
     <button id="pp" class="pp" aria-label="تشغيل / إيقاف">▶</button>
-    <div class="npcol">
-      <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="التقدم">
-      <div class="nptimes"><span id="tcur">٠:٠٠</span><span id="tdur">—</span></div>
-    </div>
+    <span id="tcur" class="npt">٠:٠٠</span>
+    <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="التقدم">
+    <span id="tdur" class="npt">—</span>
   </div>
 </div>
 <div id="toast" class="toast"></div>
