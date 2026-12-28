@@ -26,7 +26,16 @@ jobs:
             curl -sSL --retry 3 -o "app/src/main/assets/audio/$n.mp3" "https://archive.org/download/Ahmad-Kaseb/$n.mp3"
           done
           du -sh app/src/main/assets/audio
-          ls app/src/main/assets/audio
+
+      - name: Create signing key
+        run: |
+          PW="$(openssl rand -hex 16)"
+          keytool -genkeypair -v -keystore "$PWD/keystore.jks" -alias kaseb \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$PW" -keypass "$PW" \
+            -dname "CN=Tilawat Kaseb, O=Kaseb, C=EG"
+          echo "KS_PATH=$PWD/keystore.jks" >> "$GITHUB_ENV"
+          echo "KS_PW=$PW" >> "$GITHUB_ENV"
 
       - name: Install Gradle
         run: |
@@ -34,22 +43,22 @@ jobs:
           unzip -q /tmp/gradle.zip -d "$HOME"
           echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
 
-      - name: Build debug APK
-        run: gradle --no-daemon -p . assembleDebug
+      - name: Build release APK
+        run: gradle --no-daemon -p . assembleRelease
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kaseb-tilawat-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: kaseb-tilawat-release
+          path: app/build/outputs/apk/release/app-release.apk
 
       - name: Publish release asset
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk tilawat-kaseb-v1.apk
-          gh release delete v1 --yes --cleanup-tag || true
-          gh release create v1 tilawat-kaseb-v1.apk \
-            --title "تلاوات الشيخ أحمد كاسب — v1 (تجريبية)" \
-            --notes "الفاتحة + قصار السور (١٢ سورة). بتشتغل من غير نت. نسخة تجريبية موقّعة بمفتاح debug."
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-v2.apk
+          gh release delete v2 --yes --cleanup-tag || true
+          gh release create v2 tilawat-kaseb-v2.apk \
+            --title "تلاوات الشيخ أحمد كاسب — v2" \
+            --notes "نسخة تجريبية: الفاتحة + ١١ سورة قصار، بتشتغل من غير نت. توقيع v1+v2+v3، minSdk 24، مش debug."
