@@ -32,11 +32,15 @@ jobs:
       - name: Fetch all 114 surahs
         run: |
           mkdir -p app/src/main/assets/audio
-          seq -f "%03g" 1 114 | xargs -P 8 -I{} sh -c 'curl -sSL --retry 3 --retry-delay 2 -o app/src/main/assets/audio/{}.mp3 "https://archive.org/download/Ahmad-Kaseb/{}.mp3"'
+          # note: the archive item names surah 99 "99.mp3" (not zero-padded)
+          seq -f "%03g" 1 114 | grep -v '^099$' | xargs -P 8 -I{} sh -c 'curl -sSL --retry 3 --retry-delay 2 -o app/src/main/assets/audio/{}.mp3 "https://archive.org/download/Ahmad-Kaseb/{}.mp3"'
+          curl -sSL --retry 3 --retry-delay 2 -o app/src/main/assets/audio/99.mp3 "https://archive.org/download/Ahmad-Kaseb/99.mp3"
           n=$(ls app/src/main/assets/audio/*.mp3 | wc -l)
-          echo "mp3 files: $n"
+          total=$(du -cb app/src/main/assets/audio/*.mp3 | tail -1 | cut -f1)
+          echo "mp3 files: $n, total bytes: $total"
           du -sh app/src/main/assets/audio
           test "$n" -eq 114
+          test "$total" -gt 660000000
           find app/src/main/assets/audio -name '*.mp3' -size -50k | tee /tmp/small.txt
           test ! -s /tmp/small.txt
 
