@@ -221,7 +221,7 @@
       <p class="note">نسخة أندرويد — ٦٣٨ ميجا — بتشتغل بدون إنترنت بعد التنزيل.</p>
     </div>
   </section>
-  <div class="footer">الصوت بيتبث من أرشيف الإنترنت (archive.org)<br>تلاوات الشيخ أحمد كاسب — ١٤٤٦ هـ</div>
+  <div class="footer webonly">الصوت بيتبث من أرشيف الإنترنت (archive.org)<br>تلاوات الشيخ أحمد كاسب — ١٤٤٦ هـ</div>
 </main>
 
 <div id="player" class="player hidden">
@@ -379,6 +379,7 @@ function hasAudio(n) { return APP ? bundledSet.has(n) : cached.has(n); }
 
 function setOnline(v) {
   online = v;
+  if (APP) { if (netEl) netEl.style.display = "none"; return; }
   netEl.classList.toggle("off", !v);
   netText.textContent = v ? "متصل" : "غير متصل";
   render();
@@ -588,6 +589,8 @@ audio.addEventListener("error", () => {
   const isCached = current && hasAudio(current.n);
   if (APP && current && !isCached) {
     errEl.textContent = "السورة دي مش موجودة في النسخة الحالية من التطبيق.";
+  } else if (APP) {
+    errEl.textContent = "تعذر تشغيل السورة. جرب تاني.";
   } else if (!online && !isCached) {
     errEl.textContent = "النت مقطوع والسورة دي مش متخزنة. نزّلها وانت متصل عشان تشتغل أوفلاين.";
   } else {
@@ -627,8 +630,10 @@ listEl.addEventListener("click", e => {
   play(s);
 });
 dlAllBtn.addEventListener("click", downloadAll);
-window.addEventListener("online", () => { setOnline(true); toast("رجع النت"); });
-window.addEventListener("offline", () => { setOnline(false); toast("النت مقطوع — المتخزن بس هو اللي هيشتغل"); });
+if (!APP) {
+  window.addEventListener("online", () => { setOnline(true); toast("رجع النت"); });
+  window.addEventListener("offline", () => { setOnline(false); toast("النت مقطوع — المتخزن بس هو اللي هيشتغل"); });
+}
 
 if (APP) {
   netEl.style.display = "none";
@@ -643,7 +648,7 @@ if (APP) {
   setOnline(navigator.onLine);
   render();
   initCache().then(render);
-  if ("serviceWorker" in navigator) {
+  if (!APP && "serviceWorker" in navigator) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("sw.js").catch(() => {});
     });
