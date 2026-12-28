@@ -1,5 +1,7 @@
 app/src/main/assets/audio/
+surahs/src/main/assets/audio/
 app/build/
 .gradle/
 local.properties
 *.apk
+surahs/build/
