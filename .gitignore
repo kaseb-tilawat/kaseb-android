@@ -6,3 +6,5 @@ local.properties
 *.apk
 surahs/build/
 work/
+out/
+*.aab

@@ -93,7 +93,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-compact.apk
           ls -l tilawat-kaseb-full.aab tilawat-kaseb-compact.apk
           md5sum tilawat-kaseb-full.aab tilawat-kaseb-compact.apk
-          gh release delete v6 --yes --cleanup-tag || true
-          gh release create v6 tilawat-kaseb-full.aab tilawat-kaseb-compact.apk \
+          gh release delete v7 --yes --cleanup-tag || true
+          gh release create v7 tilawat-kaseb-full.aab tilawat-kaseb-compact.apk \
             --title "تلاوات الشيخ أحمد كاسب — النسخة الكاملة المضغوطة" \
             --notes "كل السور جوه التطبيق بصوت Opus mono 16kbps، بدون إنترنت وبدون أي طلب شبكة. AAB للـPlay وAPK للتجربة على الموبايل. موقّعين بالمفتاح الدائم."
