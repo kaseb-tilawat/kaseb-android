@@ -14,7 +14,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -29,24 +29,69 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
           echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
 
+      - name: Fetch all 114 surahs (source mp3)
+        run: |
+          mkdir -p work/mp3
+          seq -f "%03g" 1 114 | grep -v '^099$' | xargs -P 8 -I{} sh -c 'curl -sSL --retry 3 --retry-delay 2 -o work/mp3/{}.mp3 "https://archive.org/download/Ahmad-Kaseb/{}.mp3"'
+          curl -sSL --retry 3 --retry-delay 2 -o work/mp3/99.mp3 "https://archive.org/download/Ahmad-Kaseb/99.mp3"
+          n=$(ls work/mp3/*.mp3 | wc -l)
+          total=$(du -cb work/mp3/*.mp3 | tail -1 | cut -f1)
+          echo "mp3 files: $n, bytes: $total"
+          test "$n" -eq 114
+          test "$total" -gt 660000000
+
+      - name: Encode to Opus mono 18 kbps
+        run: |
+          mkdir -p app/src/main/assets/audio
+          ls work/mp3/*.mp3 | xargs -P 4 -I{} sh -c 'f="{}"; b=$(basename "$f" .mp3); ffmpeg -v error -y -i "$f" -c:a libopus -b:a 18k -vbr on -ac 1 -application audio "app/src/main/assets/audio/$b.ogg"'
+          n=$(ls app/src/main/assets/audio/*.ogg | wc -l)
+          total=$(du -cb app/src/main/assets/audio/*.ogg | tail -1 | cut -f1)
+          echo "ogg files: $n, bytes: $total"
+          echo "MB: $((total/1024/1024))"
+          test "$n" -eq 114
+          test "$total" -lt 240000000
+          find app/src/main/assets/audio -name '*.ogg' -size -20k | tee /tmp/small.txt
+          test ! -s /tmp/small.txt
+
+      - name: Verify every encoded file decodes and keeps its duration
+        run: |
+          bad=0
+          for f in work/mp3/*.mp3; do
+            b=$(basename "$f" .mp3)
+            o="app/src/main/assets/audio/$b.ogg"
+            d1=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
+            d2=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$o")
+            ffmpeg -v error -i "$o" -f null - 2>>/tmp/err.txt || { echo "DECODE ERROR: $o"; bad=1; }
+            python3 - "$d1" "$d2" "$b" <<'PY' || bad=1
+import sys
+a, b, name = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
+if abs(a - b) / max(a, 1.0) > 0.02:
+    print("DURATION MISMATCH", name, a, b)
+    sys.exit(1)
+PY
+          done
+          if [ -s /tmp/err.txt ]; then echo "ffmpeg errors:"; head -20 /tmp/err.txt; fi
+          test "$bad" -eq 0
+          echo "all 114 files decode cleanly"
+
       - name: Install Gradle
         run: |
           curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
           unzip -q /tmp/gradle.zip -d "$HOME"
           echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
 
-      - name: Build release AAB
-        run: gradle --no-daemon -p . bundleRelease
+      - name: Build release APK
+        run: gradle --no-daemon -p . assembleRelease
 
-      - name: Publish AAB as release asset
+      - name: Publish APK as release asset
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp app/build/outputs/bundle/release/app-release.aab tilawat-kaseb.aab
-          ls -l tilawat-kaseb.aab
-          sha256sum tilawat-kaseb.aab
-          gh release delete v4 --yes --cleanup-tag || true
-          gh release create v4 tilawat-kaseb.aab \
-            --title "تلاوات الشيخ أحمد كاسب — AAB خفيف للنشر على Google Play" \
-            --notes "النسخة الخفيفة للتطبيق (Android App Bundle): كل السور ظاهرة، وكل سورة بتتنزّل من جوه التطبيق وتشتغل أوفلاين. موقّعة بالمفتاح الدائم."
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-compact.apk
+          ls -l tilawat-kaseb-compact.apk
+          md5sum tilawat-kaseb-compact.apk
+          gh release delete v5 --yes --cleanup-tag || true
+          gh release create v5 tilawat-kaseb-compact.apk \
+            --title "تلاوات الشيخ أحمد كاسب — النسخة المضغوطة (١١٤ سورة أوفلاين)" \
+            --notes "١١٤ سورة كلها جوه التطبيق بصوت مضغوط Opus mono 18kbps، بدون أي إنترنت. موقّعة بالمفتاح الدائم v1+v2+v3."

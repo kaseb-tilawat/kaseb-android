@@ -233,6 +233,8 @@ if (ANDROID) { try { BUNDLED = JSON.parse(window.AndroidApp.bundled()); } catch 
 if (APP && !BUNDLED) BUNDLED = [];
 const bundledSet = new Set(BUNDLED || []);
 const BASE = APP ? "audio/" : "https://archive.org/download/Ahmad-Kaseb/";
+const EXT = APP ? ".ogg" : ".mp3";
+const srcOf = s => BASE + s.file.replace(/\.mp3$/, EXT);
 const AUDIO_CACHE = "kaseb-audio-v1";
 const TOTAL_MB = 669;
 
@@ -472,7 +474,7 @@ function play(s) {
   player.classList.remove("hidden");
   nowTitle.textContent = "سورة " + s.name;
   nowMeta.textContent = toAr(s.n) + " / ١١٤" + (hasAudio(s.n) ? (APP ? " · أوفلاين" : " · متخزنة") : "");
-  audio.src = BASE + s.file;
+  audio.src = srcOf(s);
   audio.play().catch(() => {});
   store.set("last", s.n);
   render();
