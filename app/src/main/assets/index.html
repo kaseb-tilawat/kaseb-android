@@ -207,7 +207,8 @@
   <ul id="list"></ul>
   <section class="about">
     <h2>عن التطبيق</h2>
-    <p>تطبيق «تلاوات الشيخ أحمد كاسب» بيجمع لك المصحف المرتل كامل ١١٤ سورة بصوت الشيخ أحمد كاسب، تقدر تسمعها وتنزّل أي سورة على جهازك وتشغّلها من غير إنترنت. فيه بحث سريع باسم السورة أو رقمها، وقائمة مفضلة، وتشغيل متصل بيكمّل السورة اللي بعدها تلقائيًا.</p>
+    <p class="webonly">تطبيق «تلاوات الشيخ أحمد كاسب» بيجمع لك المصحف المرتل كامل ١١٤ سورة بصوت الشيخ أحمد كاسب، تقدر تسمعها وتنزّل أي سورة على جهازك وتشغّلها من غير إنترنت. فيه بحث سريع باسم السورة أو رقمها، وقائمة مفضلة، وتشغيل متصل بيكمّل السورة اللي بعدها تلقائيًا.</p>
+    <p class="apponly" style="display:none">تطبيق «تلاوات الشيخ أحمد كاسب» فيه المصحف المرتل كامل ١١٤ سورة بصوت الشيخ أحمد كاسب، كل السور جوه التطبيق وبتشتغل بدون إنترنت بالكامل من أول لحظة. فيه بحث سريع باسم السورة أو رقمها، وقائمة مفضلة، وتشغيل متصل بيكمّل السورة اللي بعدها تلقائيًا.</p>
     <p>الشيخ أحمد كاسب قارئ مصري، وتلاواته المرتلة للمصحف كامل متاحة على أرشيف الإنترنت (archive.org). الصفحة دي والتطبيق مجانيين بالكامل، من غير إعلانات، وبدون أي تسجيل دخول.</p>
     <div class="webonly">
       <a class="apk" href="https://github.com/kaseb-tilawat/kaseb-android/releases/download/v3/tilawat-kaseb-full.apk" rel="noopener">تحميل التطبيق (APK)</a>
@@ -259,6 +260,17 @@ const fmt = s => {
   return toAr(m) + ":" + toAr(String(r).padStart(2, "0"));
 };
 const mb = b => toAr((b / 1048576).toFixed(b > 10485760 ? 0 : 1)).replace(".", "٫");
+const norm = v => (v || "")
+  .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u08D3-\u08FF]/g, "")
+  .replace(/\u0640/g, "")
+  .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627")
+  .replace(/\u0649/g, "\u064A")
+  .replace(/\u0629/g, "\u0647")
+  .replace(/\u0624/g, "\u0648")
+  .replace(/\u0626/g, "\u064A")
+  .replace(/\s+/g, " ")
+  .trim();
+
 const store = {
   get(k, d) { try { const v = localStorage.getItem("kaseb." + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem("kaseb." + k, JSON.stringify(v)); } catch (e) {} }
@@ -352,10 +364,12 @@ function rowMeta(s) {
 function render() {
   const q = document.getElementById("search").value.trim();
   const qn = q.replace(/[٠-٩]/g, d => AR_DIGITS.indexOf(d));
+  const qNorm = norm(q).replace(/^(سورة|سوره)\s+/, "");
+  const qEn = q.toLowerCase();
   const items = SURAHS.filter(s => {
     if (filter === "fav" && !favs.includes(s.n)) return false;
     if (!q) return true;
-    return s.name.includes(q) || s.en.toLowerCase().includes(q.toLowerCase()) || String(s.n) === qn;
+    return norm(s.name).includes(qNorm) || s.en.toLowerCase().includes(qEn) || String(s.n) === qn;
   });
   listEl.innerHTML = "";
   if (!items.length) {
@@ -536,10 +550,12 @@ window.addEventListener("offline", () => { setOnline(false); toast("النت م�
 if (APP) {
   netEl.style.display = "none";
   document.querySelectorAll(".webonly").forEach(el => { el.style.display = "none"; });
+  document.querySelectorAll(".apponly").forEach(el => { el.style.display = "block"; });
   dlAllBtn.style.display = "none";
   storageEl.textContent = "السور المتاحة " + toAr(bundledSet.size) + " سورة — شغالة من غير نت";
   render();
 } else {
+  document.querySelectorAll(".apponly").forEach(el => { el.style.display = "none"; });
   if (INAPP) document.querySelectorAll(".webonly").forEach(el => { el.style.display = "none"; });
   setOnline(navigator.onLine);
   render();
