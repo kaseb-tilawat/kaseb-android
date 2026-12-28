@@ -47,10 +47,10 @@ jobs:
           test "$n" -eq 114
           test "$total" -gt 660000000
 
-      - name: Encode to Opus mono 18 kbps
+      - name: Encode to Opus mono 16 kbps
         run: |
           mkdir -p app/src/main/assets/audio
-          ls work/mp3/*.mp3 | xargs -P 4 -I{} sh -c 'f="{}"; b=$(basename "$f" .mp3); ffmpeg -v error -y -i "$f" -c:a libopus -b:a 18k -vbr on -ac 1 -application audio "app/src/main/assets/audio/$b.ogg"'
+          ls work/mp3/*.mp3 | xargs -P 4 -I{} sh -c 'f="{}"; b=$(basename "$f" .mp3); ffmpeg -v error -y -i "$f" -c:a libopus -b:a 16k -vbr on -ac 1 -application audio "app/src/main/assets/audio/$b.ogg"'
           n=$(ls app/src/main/assets/audio/*.ogg | wc -l)
           total=$(du -cb app/src/main/assets/audio/*.ogg | tail -1 | cut -f1)
           echo "ogg files: $n, bytes: $total"
@@ -81,18 +81,18 @@ jobs:
           unzip -q /tmp/gradle.zip -d "$HOME"
           echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
 
-      - name: Build release APK
-        run: gradle --no-daemon -p . assembleRelease
+      - name: Build release AAB (all surahs inside)
+        run: gradle --no-daemon -p . bundleRelease
 
-      - name: Publish APK as release asset
+      - name: Publish AAB as release asset
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-compact.apk
-          ls -l tilawat-kaseb-compact.apk
-          md5sum tilawat-kaseb-compact.apk
-          gh release delete v5 --yes --cleanup-tag || true
-          gh release create v5 tilawat-kaseb-compact.apk \
-            --title "تلاوات الشيخ أحمد كاسب — النسخة المضغوطة (١١٤ سورة أوفلاين)" \
-            --notes "١١٤ سورة كلها جوه التطبيق بصوت مضغوط Opus mono 18kbps، بدون أي إنترنت. موقّعة بالمفتاح الدائم v1+v2+v3."
+          cp app/build/outputs/bundle/release/app-release.aab tilawat-kaseb-full.aab
+          ls -l tilawat-kaseb-full.aab
+          md5sum tilawat-kaseb-full.aab
+          gh release delete v6 --yes --cleanup-tag || true
+          gh release create v6 tilawat-kaseb-full.aab \
+            --title "تلاوات الشيخ أحمد كاسب — AAB كامل (١١٤ سورة جوه التطبيق)" \
+            --notes "كل السور جوه التطبيق بصوت مضغوط Opus mono 16kbps، بدون إنترنت وبدون أي طلب شبكة. موقّع بالمفتاح الدائم."
