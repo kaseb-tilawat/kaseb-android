@@ -8,9 +8,13 @@ on:
 permissions:
   contents: write
 
+env:
+  KS_PW: ${{ secrets.KS_PW }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -19,23 +23,22 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Fetch bundled surahs
+      - name: Restore signing key
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.jks.enc -out "$RUNNER_TEMP/keystore.jks" -pass env:KS_PW
+          keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
+          echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Fetch all 114 surahs
         run: |
           mkdir -p app/src/main/assets/audio
-          for n in 001 103 105 106 107 108 109 110 111 112 113 114; do
-            curl -sSL --retry 3 -o "app/src/main/assets/audio/$n.mp3" "https://archive.org/download/Ahmad-Kaseb/$n.mp3"
-          done
+          seq -f "%03g" 1 114 | xargs -P 8 -I{} sh -c 'curl -sSL --retry 3 --retry-delay 2 -o app/src/main/assets/audio/{}.mp3 "https://archive.org/download/Ahmad-Kaseb/{}.mp3"'
+          n=$(ls app/src/main/assets/audio/*.mp3 | wc -l)
+          echo "mp3 files: $n"
           du -sh app/src/main/assets/audio
-
-      - name: Create signing key
-        run: |
-          PW="$(openssl rand -hex 16)"
-          keytool -genkeypair -v -keystore "$PWD/keystore.jks" -alias kaseb \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "$PW" -keypass "$PW" \
-            -dname "CN=Tilawat Kaseb, O=Kaseb, C=EG"
-          echo "KS_PATH=$PWD/keystore.jks" >> "$GITHUB_ENV"
-          echo "KS_PW=$PW" >> "$GITHUB_ENV"
+          test "$n" -eq 114
+          find app/src/main/assets/audio -name '*.mp3' -size -50k | tee /tmp/small.txt
+          test ! -s /tmp/small.txt
 
       - name: Install Gradle
         run: |
@@ -46,19 +49,15 @@ jobs:
       - name: Build release APK
         run: gradle --no-daemon -p . assembleRelease
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: kaseb-tilawat-release
-          path: app/build/outputs/apk/release/app-release.apk
-
       - name: Publish release asset
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-v2.apk
-          gh release delete v2 --yes --cleanup-tag || true
-          gh release create v2 tilawat-kaseb-v2.apk \
-            --title "تلاوات الشيخ أحمد كاسب — v2" \
-            --notes "نسخة تجريبية: الفاتحة + ١١ سورة قصار، بتشتغل من غير نت. توقيع v1+v2+v3، minSdk 24، مش debug."
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-full.apk
+          ls -l tilawat-kaseb-full.apk
+          sha256sum tilawat-kaseb-full.apk
+          gh release delete v3 --yes --cleanup-tag || true
+          gh release create v3 tilawat-kaseb-full.apk \
+            --title "تلاوات الشيخ أحمد كاسب — النسخة الكاملة" \
+            --notes "١١٤ سورة كاملة جوه التطبيق، بتشتغل من غير نت. توقيع v1+v2+v3 بمفتاح ثابت، release مش debug."
