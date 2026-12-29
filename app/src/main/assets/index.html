@@ -259,7 +259,6 @@ function nativeAudio() {
   const A = window.AndroidApp;
   const subs = { ended: [], error: [] };
   const ppBtn = document.getElementById("pp");
-  const nowMetaEl = document.getElementById("nowMeta");
   const seekEl = document.getElementById("seek");
   const tcurEl = document.getElementById("tcur");
   const tdurEl = document.getElementById("tdur");
@@ -292,10 +291,6 @@ function nativeAudio() {
     try {
       const st = JSON.parse(A.state());
       pos = st.pos; dur = st.dur; playing = st.playing;
-      if (st.file && nowMetaEl) {
-        const b = nowMetaEl.textContent.split(" · ملف: ")[0];
-        nowMetaEl.textContent = b + " · ملف: " + st.file;
-      }
       if (st.preparing) {
         if (!prepTimer) prepTimer = setTimeout(() => { if (!playing) toast("بجهّز السورة…"); }, 600);
       } else if (prepTimer) {
