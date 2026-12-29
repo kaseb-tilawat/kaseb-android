@@ -1,10 +1,16 @@
 package com.kaseb.tilawat;
 
+import android.Manifest;
 import android.app.Activity;
-import android.media.AudioAttributes;
-import android.media.MediaPlayer;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
@@ -13,68 +19,76 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import org.json.JSONArray;
-
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import org.json.JSONObject;
 
 /**
- * Full offline app: all 114 surahs (Opus mono, ~16 kbps) live inside assets/audio.
- *
- * The list/search UI is the HTML page in assets/index.html. Audio is played by Android's own
- * MediaPlayer from a real file on disk: the first time a surah is played it is copied out of
- * the APK into filesDir/audio, then opened by path. Playing from a plain file avoids the
- * seek/offset problems that asset streams (and AssetFileDescriptor on big files) have, and the
- * page drives it through the AndroidApp JavascriptInterface.
- *
- * No network is used anywhere in the app.
+ * The UI: the HTML page in assets, driven by the player that lives in {@link PlayerService}.
+ * Keeping the MediaPlayer in a foreground service is what lets a surah keep playing with the
+ * screen off or the app in the background, and gives the notification and lock screen their
+ * controls. Everything stays offline: no INTERNET permission anywhere.
  */
 public class MainActivity extends Activity {
 
-    private static final int KEEP_FILES = 6;
-
     private WebView web;
-    private String bundledJson = "[]";
-    private final Map<Integer, String> assetNames = new HashMap<>();
+    private PlayerService player;
+    private boolean bound = false;
+    private boolean pageLoaded = false;
+    private String pendingNames = null;
+    private int lastEnded = 0;
+    private int lastError = 0;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private MediaPlayer mp;
-    private volatile int posMs = 0;
-    private volatile int durMs = 0;
-    private volatile boolean playing = false;
-    private volatile boolean preparing = false;
-    private volatile String currentName = "";
-    private volatile String errInfo = "";
-    private boolean pendingPlay = false;
+
+    private final ServiceConnection conn = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            player = ((PlayerService.Local) service).get();
+            bound = true;
+            if (pendingNames != null) {
+                player.setNames(pendingNames);
+                pendingNames = null;
+            }
+            loadPage();
+        }
+
+        @Override public void onServiceDisconnected(ComponentName name) {
+            player = null;
+            bound = false;
+        }
+    };
 
     private final Runnable ticker = new Runnable() {
-        @Override
-        public void run() {
-            if (mp != null) {
-                try {
-                    posMs = mp.getCurrentPosition();
-                    durMs = mp.getDuration();
-                    playing = mp.isPlaying();
-                } catch (Exception ignored) {}
+        @Override public void run() {
+            if (player != null) {
+                String st = player.state();
+                int ended = readInt(st, "endedSeq");
+                int error = readInt(st, "errorSeq");
+                if (ended > lastEnded) {
+                    lastEnded = ended;
+                    notifyPage("__nativeEnded");
+                }
+                if (error > lastError) {
+                    lastError = error;
+                    notifyPage("__nativeError");
+                }
             }
-            ui.postDelayed(this, 200);
+            ui.postDelayed(this, 400);
         }
     };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        bundledJson = listBundledSurahs();
+
+        Intent svc = new Intent(this, PlayerService.class);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
+        else startService(svc);
+        bindService(svc, conn, Context.BIND_AUTO_CREATE);
+
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -90,40 +104,38 @@ public class MainActivity extends Activity {
 
         setContentView(web, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        web.loadUrl("file:///android_asset/index.html");
+        // The page asks the service for the surah list, so wait for the binding; this timer is
+        // only a fallback in case the bind callback never comes.
+        ui.postDelayed(new Runnable() {
+            @Override public void run() { loadPage(); }
+        }, 1500);
 
         ui.post(ticker);
+    }
+
+    private void loadPage() {
+        if (pageLoaded || web == null) return;
+        pageLoaded = true;
+        web.loadUrl("file:///android_asset/index.html");
     }
 
     @Override
     protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
-        releasePlayer();
+        if (bound) {
+            try { unbindService(conn); } catch (Exception ignored) {}
+            bound = false;
+        }
+        // Playback belongs to the service, so it keeps going when this screen goes away.
         super.onDestroy();
     }
 
-    private String listBundledSurahs() {
-        List<Integer> nums = new ArrayList<>();
+    private static int readInt(String json, String key) {
         try {
-            String[] files = getAssets().list("audio");
-            if (files != null) {
-                for (String f : files) {
-                    int dot = f.lastIndexOf('.');
-                    if (dot <= 0) continue;
-                    String ext = f.substring(dot).toLowerCase(Locale.US);
-                    if (!(ext.equals(".ogg") || ext.equals(".mp3") || ext.equals(".m4a")
-                            || ext.equals(".webm") || ext.equals(".aac") || ext.equals(".opus"))) continue;
-                    String base = f.substring(0, dot);
-                    try {
-                        int n = Integer.parseInt(base);
-                        nums.add(n);
-                        assetNames.put(n, f);
-                    } catch (NumberFormatException ignored) {}
-                }
-            }
-        } catch (Exception ignored) {}
-        Collections.sort(nums);
-        return new JSONArray(nums).toString();
+            return new JSONObject(json).optInt(key, 0);
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     /** Called from the page. Runs on a WebView bridge thread, so it hops to the UI thread. */
@@ -131,185 +143,62 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String bundled() {
-            return bundledJson;
+            return player == null ? "[]" : player.bundled();
+        }
+
+        @JavascriptInterface
+        public void setNames(String json) {
+            if (player == null) pendingNames = json;
+            else player.setNames(json);
         }
 
         @JavascriptInterface
         public void open(final int n) {
-            pendingPlay = false;
             ui.post(new Runnable() {
-                @Override public void run() { openInternal(n); }
+                @Override public void run() { if (player != null) player.open(n); }
             });
         }
 
         @JavascriptInterface
         public void play() {
-            pendingPlay = true;
             ui.post(new Runnable() {
-                @Override public void run() {
-                    if (mp == null) return;
-                    try {
-                        if (!mp.isPlaying()) mp.start();
-                        playing = true;
-                    } catch (Exception ignored) {}
-                }
+                @Override public void run() { if (player != null) player.play(); }
             });
         }
 
         @JavascriptInterface
         public void pause() {
-            pendingPlay = false;
             ui.post(new Runnable() {
-                @Override public void run() {
-                    if (mp == null) return;
-                    try {
-                        if (mp.isPlaying()) mp.pause();
-                        playing = false;
-                        posMs = mp.getCurrentPosition();
-                    } catch (Exception ignored) {}
-                }
+                @Override public void run() { if (player != null) player.pause(); }
             });
         }
 
         @JavascriptInterface
         public void seekTo(final int ms) {
             ui.post(new Runnable() {
-                @Override public void run() {
-                    if (mp == null) return;
-                    try {
-                        mp.seekTo(Math.max(0, Math.min(ms, durMs > 0 ? durMs : ms)));
-                        posMs = ms;
-                    } catch (Exception ignored) {}
-                }
+                @Override public void run() { if (player != null) player.seekTo(ms); }
+            });
+        }
+
+        @JavascriptInterface
+        public void next() {
+            ui.post(new Runnable() {
+                @Override public void run() { if (player != null) player.next(); }
+            });
+        }
+
+        @JavascriptInterface
+        public void prev() {
+            ui.post(new Runnable() {
+                @Override public void run() { if (player != null) player.prev(); }
             });
         }
 
         @JavascriptInterface
         public String state() {
-            String f = currentName == null ? "" : currentName;
-            return "{\"pos\":" + posMs + ",\"dur\":" + durMs + ",\"playing\":" + playing
-                    + ",\"preparing\":" + preparing + ",\"err\":\"" + errInfo + "\""
-                    + ",\"file\":\"" + f + "\"}";
-        }
-    }
-
-    private void openInternal(int n) {
-        releasePlayer();
-        errInfo = "";
-        final String name = assetNames.get(n);
-        currentName = name == null ? "" : name;
-        if (name == null) {
-            fail(-2, n);
-            return;
-        }
-        preparing = true;
-        posMs = 0;
-        durMs = 0;
-
-        final File dir = new File(getFilesDir(), "audio");
-        final File target = new File(dir, name);
-
-        new Thread(new Runnable() {
-            @Override public void run() {
-                boolean ok = true;
-                try {
-                    if (!dir.exists()) dir.mkdirs();
-                    if (!target.exists() || target.length() == 0) {
-                        InputStream in = getAssets().open("audio/" + name);
-                        FileOutputStream out = new FileOutputStream(target);
-                        byte[] buf = new byte[64 * 1024];
-                        int r;
-                        while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
-                        out.flush();
-                        out.close();
-                        in.close();
-                    }
-                    target.setLastModified(System.currentTimeMillis());
-                    pruneCache(dir, target);
-                } catch (Exception e) {
-                    ok = false;
-                }
-                final boolean ready = ok;
-                ui.post(new Runnable() {
-                    @Override public void run() {
-                        if (ready) prepareFile(target);
-                        else fail(-3, 0);
-                    }
-                });
-            }
-        }).start();
-    }
-
-    private void prepareFile(File file) {
-        preparing = false;
-        try {
-            MediaPlayer player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build());
-            player.setDataSource(file.getAbsolutePath());
-            player.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-                @Override public void onPrepared(MediaPlayer m) {
-                    durMs = m.getDuration();
-                    posMs = 0;
-                    errInfo = "";
-                    notifyPage("__nativeClearError");
-                    if (pendingPlay) {
-                        try { m.start(); playing = true; } catch (Exception ignored) {}
-                    }
-                }
-            });
-            player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                @Override public void onCompletion(MediaPlayer m) {
-                    playing = false;
-                    posMs = durMs;
-                    notifyPage("__nativeEnded");
-                }
-            });
-            player.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                @Override public boolean onError(MediaPlayer m, int what, int extra) {
-                    if (m != mp) return true;                 // a player we already replaced
-                    boolean stillPlaying = false;
-                    try { stillPlaying = m.isPlaying(); } catch (Exception ignored) {}
-                    if (stillPlaying || playing) {            // audio is fine: not a real failure
-                        errInfo = "";
-                        return true;
-                    }
-                    fail(what, extra);
-                    return true;
-                }
-            });
-            mp = player;
-            player.prepareAsync();
-        } catch (Exception e) {
-            fail(-4, 0);
-        }
-    }
-
-    private void fail(int what, int extra) {
-        preparing = false;
-        boolean stillPlaying = false;
-        try { stillPlaying = mp != null && mp.isPlaying(); } catch (Exception ignored) {}
-        if (stillPlaying || playing) return;   // the audio is still running: show nothing
-        playing = false;
-        errInfo = what + "/" + extra;
-        notifyPage("__nativeError");
-    }
-
-    /** Keeps only the most recently used surah files so the app does not hold a second copy of everything. */
-    private void pruneCache(File dir, File keep) {
-        File[] files = dir.listFiles();
-        if (files == null || files.length <= KEEP_FILES) return;
-        List<File> list = new ArrayList<>(Arrays.asList(files));
-        Collections.sort(list, new Comparator<File>() {
-            @Override public int compare(File a, File b) {
-                return Long.compare(b.lastModified(), a.lastModified());
-            }
-        });
-        for (int i = KEEP_FILES; i < list.size(); i++) {
-            File f = list.get(i);
-            if (!f.equals(keep)) f.delete();
+            return player == null
+                    ? "{\"pos\":0,\"dur\":0,\"playing\":false,\"preparing\":false,\"err\":\"\",\"file\":\"\",\"n\":0,\"endedSeq\":0,\"errorSeq\":0}"
+                    : player.state();
         }
     }
 
@@ -321,23 +210,6 @@ public class MainActivity extends Activity {
                 }
             }
         });
-    }
-
-    private void releasePlayer() {
-        if (mp != null) {
-            MediaPlayer old = mp;
-            mp = null;
-            // Detach first: on some devices reset()/release() reports a spurious onError,
-            // which used to show a red banner while the next surah was playing fine.
-            try { old.setOnPreparedListener(null); } catch (Exception ignored) {}
-            try { old.setOnCompletionListener(null); } catch (Exception ignored) {}
-            try { old.setOnErrorListener(null); } catch (Exception ignored) {}
-            try { old.reset(); } catch (Exception ignored) {}
-            try { old.release(); } catch (Exception ignored) {}
-        }
-        playing = false;
-        posMs = 0;
-        durMs = 0;
     }
 
     @Override

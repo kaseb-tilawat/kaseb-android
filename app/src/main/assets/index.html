@@ -243,6 +243,14 @@ const APP = ANDROID || location.protocol === "file:";
 let BUNDLED = null;
 if (ANDROID) { try { BUNDLED = JSON.parse(window.AndroidApp.bundled()); } catch (e) { BUNDLED = []; } }
 if (APP && !BUNDLED) BUNDLED = [];
+/* The notification shows the surah name, so hand the whole list to the player service once. */
+if (ANDROID) {
+  try {
+    const m = {};
+    SURAHS.forEach(s => { m[s.n] = s.name; });
+    window.AndroidApp.setNames(JSON.stringify(m));
+  } catch (e) {}
+}
 const bundledSet = new Set(BUNDLED || []);
 const BASE = APP ? "audio/" : "https://archive.org/download/Ahmad-Kaseb/";
 const EXT = APP ? ".ogg" : ".mp3";
@@ -303,6 +311,17 @@ function nativeAudio() {
       const st = JSON.parse(A.state());
       pos = st.pos; dur = st.dur; playing = st.playing;
       if (st.playing) hideError();   // never leave a stale red banner over a playing surah
+      /* The notification's next/previous buttons change the surah behind our back: follow it. */
+      if (st.n && (!current || current.n !== st.n)) {
+        const s2 = SURAHS.find(x => x.n === st.n);
+        if (s2) {
+          current = s2;
+          if (nowTitle) nowTitle.textContent = "سورة " + s2.name;
+          if (player) player.classList.remove("hidden");
+          if (nowMeta) nowMeta.textContent = toAr(s2.n) + " / " + toAr(APP ? bundledSet.size : SURAHS.length);
+          render();
+        }
+      }
       if (st.preparing) {
         if (!prepTimer) prepTimer = setTimeout(() => { if (!playing) toast("بجهّز السورة…"); }, 600);
       } else if (prepTimer) {
