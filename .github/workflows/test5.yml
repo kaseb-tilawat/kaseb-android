@@ -1,0 +1,82 @@
+name: test5-apk
+
+on:
+  push:
+    branches: [test5]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KS_PW: ${{ secrets.KS_PW }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore signing key
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.jks.enc -out "$RUNNER_TEMP/keystore.jks" -pass env:KS_PW
+          keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
+          echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Fetch three surahs
+        run: |
+          mkdir -p work/mp3
+          curl -sSL --retry 3 -o work/mp3/002.mp3 "https://archive.org/download/Ahmad-Kaseb/002.mp3"
+          curl -sSL --retry 3 -o work/mp3/005.mp3 "https://archive.org/download/Ahmad-Kaseb/005.mp3"
+          curl -sSL --retry 3 -o work/mp3/006.mp3 "https://archive.org/download/Ahmad-Kaseb/006.mp3"
+          ls -l work/mp3
+
+      - name: Encode three formats
+        run: |
+          mkdir -p app/src/main/assets/audio
+          # 002: Opus 16k in WebM (same codec as before, different container)
+          ffmpeg -v error -y -i work/mp3/002.mp3 -c:a libopus -b:a 16k -vbr on -ac 1 -application audio -f webm app/src/main/assets/audio/002.webm
+          # 005: AAC-LC 16k mono in m4a
+          ffmpeg -v error -y -i work/mp3/005.mp3 -c:a aac -profile:a aac_low -b:a 16k -ac 1 -ar 24000 -f mp4 app/src/main/assets/audio/005.m4a
+          # 006: AAC-LC 24k mono in m4a
+          ffmpeg -v error -y -i work/mp3/006.mp3 -c:a aac -profile:a aac_low -b:a 24k -ac 1 -ar 24000 -f mp4 app/src/main/assets/audio/006.m4a
+          ls -l app/src/main/assets/audio
+          for f in app/src/main/assets/audio/*; do ffprobe -v error -show_entries format=duration -of csv=p=0 "$f"; ffmpeg -v error -i "$f" -f null - || exit 1; done
+
+      - name: Set test versionCode 10
+        run: |
+          sed -i "s/versionCode [0-9]*/versionCode 10/; s/versionName '[^']*'/versionName '1.10-test'/" app/build.gradle
+          grep -n 'versionCode\|versionName' app/build.gradle
+
+      - name: Install Gradle
+        run: |
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Build test APK
+        run: gradle --no-daemon -p . assembleRelease
+
+      - name: Publish test APK
+        if: github.ref == 'refs/heads/test5'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-test5.apk
+          ls -l tilawat-kaseb-test5.apk
+          md5sum tilawat-kaseb-test5.apk
+          gh release delete test5 --yes --cleanup-tag || true
+          gh release create test5 tilawat-kaseb-test5.apk \
+            --title "نسخة تجريبية — ثلاث صيغ" \
+            --notes "البقرة Opus في WebM، المائدة AAC 16k في m4a، الأنعام AAC 24k في m4a. versionCode 10."
