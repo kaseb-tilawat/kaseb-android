@@ -10,11 +10,13 @@ permissions:
 
 env:
   KS_PW: ${{ secrets.KS_PW }}
+  KHATMA_URL: "https://archive.org/download/1446_20251219/%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D8%A3%D8%AD%D9%85%D8%AF%20%D9%83%D8%A7%D8%B3%D8%A8%20-%20%D8%AE%D8%AA%D9%85%D8%A9%201446.zip"
+  KHATMA_SIZE: "1616631690"
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -29,17 +31,47 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
           echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
 
-      - name: Reuse the 64 kbps khatma audio from the v15 build
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -hide_banner -version | head -2
+
+      - name: Download the 1446 khatma in parallel ranges
+        run: |
+          SIZE=$KHATMA_SIZE
+          N=8
+          CHUNK=$(( (SIZE + N - 1) / N ))
+          for i in $(seq 0 $((N-1))); do
+            START=$(( i * CHUNK ))
+            END=$(( START + CHUNK - 1 ))
+            if [ "$END" -ge "$SIZE" ]; then END=$((SIZE-1)); fi
+            ( curl -sSL --retry 5 --retry-delay 2 --max-time 900 -r "$START-$END" -o "/tmp/part$i" "$KHATMA_URL" ) &
+          done
+          wait
+          cat /tmp/part* > /tmp/khatma.zip
+          ls -l /tmp/khatma.zip
+          test "$(stat -c%s /tmp/khatma.zip)" -eq "$SIZE"
+          unzip -t /tmp/khatma.zip | tail -1
+
+      - name: Extract all 114 surahs
+        run: |
+          python3 tools/extract_khatma.py /tmp/khatma.zip /tmp/raw all
+          ls /tmp/raw | wc -l
+          du -cb /tmp/raw/*.m4a | tail -1
+
+      - name: Encode to AAC mono 64 kbps, cover art stripped
         run: |
           mkdir -p app/src/main/assets/audio
-          curl -sSL --retry 3 -o v15.apk "https://github.com/kaseb-tilawat/kaseb-android/releases/download/v15/tilawat-kaseb-khatma1446.apk"
-          ls -l v15.apk
-          unzip -o -q -j v15.apk 'assets/audio/*' -d app/src/main/assets/audio
+          ls /tmp/raw/*.m4a | xargs -P 4 -I{} sh -c 'f="{}"; b=$(basename "$f" .m4a); ffmpeg -v error -y -i "$f" -map 0:a:0 -vn -c:a aac -profile:a aac_low -b:a 64k -ac 1 -ar 44100 -f mp4 "app/src/main/assets/audio/$b.m4a"'
           n=$(ls app/src/main/assets/audio/*.m4a | wc -l)
           total=$(du -cb app/src/main/assets/audio/*.m4a | tail -1 | cut -f1)
           echo "audio files: $n, bytes: $total, MB: $((total/1024/1024))"
           test "$n" -eq 114
-          test "$total" -gt 700000000
+          test "$total" -lt 820000000
+
+      - name: Verify durations against the app table
+        run: python3 tools/verify_trial.py
 
       - name: Set version 19 / 2.7
         run: |
