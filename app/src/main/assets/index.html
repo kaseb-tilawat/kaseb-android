@@ -275,7 +275,10 @@ function nativeAudio() {
   const emit = k => (subs[k] || []).slice().forEach(f => { try { f(); } catch (e) {} });
 
   window.__nativeEnded = () => { playing = false; pos = dur; draw(); emit("ended"); };
-  window.__nativeError = () => { playing = false; draw(); emit("error"); };
+  window.__nativeError = () => {
+    try { const st = JSON.parse(A.state()); window.__nativeErrInfo = st.err || ""; } catch (e) { window.__nativeErrInfo = ""; }
+    playing = false; draw(); emit("error");
+  };
 
   function draw() {
     if (ppBtn) ppBtn.textContent = playing ? "⏸" : "▶";
@@ -283,10 +286,16 @@ function nativeAudio() {
     if (tcurEl) tcurEl.textContent = nfmt(pos / 1000);
     if (seekEl && !dragging) seekEl.value = dur > 0 ? String(Math.round(pos / dur * 1000)) : "0";
   }
+  let prepTimer = null;
   function poll() {
     try {
       const st = JSON.parse(A.state());
       pos = st.pos; dur = st.dur; playing = st.playing;
+      if (st.preparing) {
+        if (!prepTimer) prepTimer = setTimeout(() => { if (!playing) toast("بجهّز السورة…"); }, 600);
+      } else if (prepTimer) {
+        clearTimeout(prepTimer); prepTimer = null;
+      }
       draw();
     } catch (e) {}
   }
@@ -590,7 +599,7 @@ audio.addEventListener("error", () => {
   if (APP && current && !isCached) {
     errEl.textContent = "السورة دي مش موجودة في النسخة الحالية من التطبيق.";
   } else if (APP) {
-    errEl.textContent = "تعذر تشغيل السورة. جرب تاني.";
+    errEl.textContent = "تعذر تشغيل السورة. جرب تاني." + (window.__nativeErrInfo ? " (" + window.__nativeErrInfo + ")" : "");
   } else if (!online && !isCached) {
     errEl.textContent = "النت مقطوع والسورة دي مش متخزنة. نزّلها وانت متصل عشان تشتغل أوفلاين.";
   } else {
