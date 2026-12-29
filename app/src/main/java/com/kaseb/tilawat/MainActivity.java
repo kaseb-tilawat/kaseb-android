@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     private volatile int durMs = 0;
     private volatile boolean playing = false;
     private volatile boolean preparing = false;
+    private volatile String currentName = "";
     private volatile String errInfo = "";
     private boolean pendingPlay = false;
 
@@ -107,14 +108,17 @@ public class MainActivity extends Activity {
             String[] files = getAssets().list("audio");
             if (files != null) {
                 for (String f : files) {
-                    if (f.endsWith(".ogg") || f.endsWith(".mp3")) {
-                        String base = f.substring(0, f.lastIndexOf('.'));
-                        try {
-                            int n = Integer.parseInt(base);
-                            nums.add(n);
-                            assetNames.put(n, f);
-                        } catch (NumberFormatException ignored) {}
-                    }
+                    int dot = f.lastIndexOf('.');
+                    if (dot <= 0) continue;
+                    String ext = f.substring(dot).toLowerCase(Locale.US);
+                    if (!(ext.equals(".ogg") || ext.equals(".mp3") || ext.equals(".m4a")
+                            || ext.equals(".webm") || ext.equals(".aac") || ext.equals(".opus"))) continue;
+                    String base = f.substring(0, dot);
+                    try {
+                        int n = Integer.parseInt(base);
+                        nums.add(n);
+                        assetNames.put(n, f);
+                    } catch (NumberFormatException ignored) {}
                 }
             }
         } catch (Exception ignored) {}
@@ -182,8 +186,10 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String state() {
+            String f = currentName == null ? "" : currentName;
             return "{\"pos\":" + posMs + ",\"dur\":" + durMs + ",\"playing\":" + playing
-                    + ",\"preparing\":" + preparing + ",\"err\":\"" + errInfo + "\"}";
+                    + ",\"preparing\":" + preparing + ",\"err\":\"" + errInfo + "\""
+                    + ",\"file\":\"" + f + "\"}";
         }
     }
 
@@ -191,6 +197,7 @@ public class MainActivity extends Activity {
         releasePlayer();
         errInfo = "";
         final String name = assetNames.get(n);
+        currentName = name == null ? "" : name;
         if (name == null) {
             fail(-2, n);
             return;

@@ -259,6 +259,7 @@ function nativeAudio() {
   const A = window.AndroidApp;
   const subs = { ended: [], error: [] };
   const ppBtn = document.getElementById("pp");
+  const nowMetaEl = document.getElementById("nowMeta");
   const seekEl = document.getElementById("seek");
   const tcurEl = document.getElementById("tcur");
   const tdurEl = document.getElementById("tdur");
@@ -276,7 +277,7 @@ function nativeAudio() {
 
   window.__nativeEnded = () => { playing = false; pos = dur; draw(); emit("ended"); };
   window.__nativeError = () => {
-    try { const st = JSON.parse(A.state()); window.__nativeErrInfo = st.err || ""; } catch (e) { window.__nativeErrInfo = ""; }
+    try { const st = JSON.parse(A.state()); window.__nativeErrInfo = (st.file ? st.file + " · " : "") + (st.err || ""); } catch (e) { window.__nativeErrInfo = ""; }
     playing = false; draw(); emit("error");
   };
 
@@ -291,6 +292,10 @@ function nativeAudio() {
     try {
       const st = JSON.parse(A.state());
       pos = st.pos; dur = st.dur; playing = st.playing;
+      if (st.file && nowMetaEl) {
+        const b = nowMetaEl.textContent.split(" · ملف: ")[0];
+        nowMetaEl.textContent = b + " · ملف: " + st.file;
+      }
       if (st.preparing) {
         if (!prepTimer) prepTimer = setTimeout(() => { if (!playing) toast("بجهّز السورة…"); }, 600);
       } else if (prepTimer) {

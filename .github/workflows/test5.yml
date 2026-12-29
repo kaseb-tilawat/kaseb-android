@@ -54,9 +54,9 @@ jobs:
           ls -l app/src/main/assets/audio
           for f in app/src/main/assets/audio/*; do ffprobe -v error -show_entries format=duration -of csv=p=0 "$f"; ffmpeg -v error -i "$f" -f null - || exit 1; done
 
-      - name: Set test versionCode 10
+      - name: Set test versionCode 11
         run: |
-          sed -i "s/versionCode [0-9]*/versionCode 10/; s/versionName '[^']*'/versionName '1.10-test'/" app/build.gradle
+          sed -i "s/versionCode [0-9]*/versionCode 11/; s/versionName '[^']*'/versionName '1.11-test'/" app/build.gradle
           grep -n 'versionCode\|versionName' app/build.gradle
 
       - name: Install Gradle
@@ -79,4 +79,4 @@ jobs:
           gh release delete test5 --yes --cleanup-tag || true
           gh release create test5 tilawat-kaseb-test5.apk \
             --title "نسخة تجريبية — ثلاث صيغ" \
-            --notes "البقرة Opus في WebM، المائدة AAC 16k في m4a، الأنعام AAC 24k في m4a. versionCode 10."
+            --notes "البقرة Opus في WebM، المائدة AAC 16k في m4a، الأنعام AAC 24k في m4a. versionCode 11."
