@@ -24,3 +24,8 @@ jobs:
           gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/v15" || echo "v15 tag already gone"
           echo "===== remaining releases ====="
           gh release list
+      - name: Delete this temp branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/cleanup2" || echo "branch already gone"
