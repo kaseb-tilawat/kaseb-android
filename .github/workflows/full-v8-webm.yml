@@ -55,7 +55,7 @@ jobs:
           echo "audio files: $n, bytes: $total, MB: $((total/1024/1024))"
           test "$n" -eq 114
           test "$total" -lt 240000000
-          find app/src/main/assets/audio -size -20k | tee /tmp/small.txt
+          find app/src/main/assets/audio -type f -size -20k | tee /tmp/small.txt
           test ! -s /tmp/small.txt
 
       - name: Verify every encoded file decodes and keeps its duration
