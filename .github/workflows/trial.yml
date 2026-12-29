@@ -14,7 +14,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -29,21 +29,20 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
           echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
 
-      - name: Fetch the surahs at original quality (no re-encode)
+      - name: Download the 1446 khatma (AAC 128k) and extract the surahs
         run: |
-          mkdir -p app/src/main/assets/audio
-          seq -f "%03g" 78 114 | grep -v '^099$' | xargs -P 6 -I{} sh -c 'curl -sSL --retry 3 --retry-delay 2 -o "app/src/main/assets/audio/{}.mp3" "https://archive.org/download/Ahmad-Kaseb/{}.mp3"'
-          curl -sSL --retry 3 --retry-delay 2 -o "app/src/main/assets/audio/99.mp3" "https://archive.org/download/Ahmad-Kaseb/99.mp3"
-          for n in 002 003; do
-            curl -sSL --retry 3 --retry-delay 2 -o "app/src/main/assets/audio/$n.mp3" "https://archive.org/download/Ahmad-Kaseb/$n.mp3"
-          done
-          ls app/src/main/assets/audio | wc -l
-          du -cb app/src/main/assets/audio/*.mp3 | tail -1
-          test "$(ls app/src/main/assets/audio/*.mp3 | wc -l)" -eq 39
-          for f in app/src/main/assets/audio/*.mp3; do ffprobe -v error -show_entries format=duration,bit_rate -of csv=p=0 "$f" || exit 1; done
-          test "$(stat -c%s app/src/main/assets/audio/002.mp3)" -gt 40000000
-          test "$(stat -c%s app/src/main/assets/audio/003.mp3)" -gt 25000000
-          test "$(stat -c%s app/src/main/assets/audio/114.mp3)" -gt 200000
+          curl -sSL --retry 3 -o /tmp/khatma.zip "https://archive.org/download/1446_20251219/%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D8%A3%D8%AD%D9%85%D8%AF%20%D9%83%D8%A7%D8%B3%D8%A8%20-%20%D8%AE%D8%AA%D9%85%D8%A9%201446.zip"
+          ls -l /tmp/khatma.zip
+          python3 tools/extract_khatma.py /tmp/khatma.zip app/src/main/assets/audio
+          ls -l app/src/main/assets/audio | head -5
+          n=$(ls app/src/main/assets/audio/*.m4a | wc -l)
+          total=$(du -cb app/src/main/assets/audio/*.m4a | tail -1 | cut -f1)
+          echo "audio files: $n, bytes: $total, MB: $((total/1024/1024))"
+          test "$n" -eq 39
+          test "$total" -gt 200000000
+
+      - name: Verify durations match the app's own table
+        run: python3 tools/verify_trial.py
 
       - name: Confirm the package id is the trial one
         run: |
@@ -68,5 +67,5 @@ jobs:
           md5sum tilawat-kaseb-trial.apk
           gh release delete trial --yes --cleanup-tag || true
           gh release create trial tilawat-kaseb-trial.apk \
-            --title "تلاوات كاسب — نسخة تجريبية بالجودة الأصلية" \
-            --notes "تطبيق منفصل (com.kaseb.tilawat.trial) بيثبت جنب التطبيق الأساسي. البقرة + آل عمران + الجزء الثلاثين كامل (٧٨–١١٤) بالجودة الأصلية من archive.org بدون أي إعادة ترميز. بدون إنترنت."
+            --title "تلاوات كاسب — نسخة تجريبية (ختمة 1446، AAC 128k)" \
+            --notes "تطبيق منفصل (com.kaseb.tilawat.trial) بيثبت جنب التطبيق الأساسي. البقرة + آل عمران + الجزء الثلاثين كامل (٧٨–١١٤) من ختمة 1446 بجودة AAC 128 كيلوبت زي ما هي. بدون إنترنت."
