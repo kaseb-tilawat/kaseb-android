@@ -1,7 +1,6 @@
 package com.kaseb.tilawat;
 
 import android.app.Activity;
-import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.os.Bundle;
@@ -16,33 +15,46 @@ import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Full offline app: all 114 surahs (Opus mono, ~16 kbps) live inside assets/audio.
  *
- * The list/search UI is the HTML page in assets/index.html, but audio is NOT played by the
- * WebView's media element: the WebView cannot seek inside an asset stream, which made the
- * duration wrong and restarted playback. Playback is done by Android's own MediaPlayer,
- * opening each surah through AssetFileDescriptor (a real seekable file descriptor inside the
- * APK), and the page drives it through the AndroidApp JavascriptInterface.
+ * The list/search UI is the HTML page in assets/index.html. Audio is played by Android's own
+ * MediaPlayer from a real file on disk: the first time a surah is played it is copied out of
+ * the APK into filesDir/audio, then opened by path. Playing from a plain file avoids the
+ * seek/offset problems that asset streams (and AssetFileDescriptor on big files) have, and the
+ * page drives it through the AndroidApp JavascriptInterface.
  *
  * No network is used anywhere in the app.
  */
 public class MainActivity extends Activity {
 
+    private static final int KEEP_FILES = 6;
+
     private WebView web;
     private String bundledJson = "[]";
+    private final Map<Integer, String> assetNames = new HashMap<>();
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private MediaPlayer mp;
     private volatile int posMs = 0;
     private volatile int durMs = 0;
     private volatile boolean playing = false;
+    private volatile boolean preparing = false;
+    private volatile String currentName = "";
+    private volatile String errInfo = "";
     private boolean pendingPlay = false;
 
     private final Runnable ticker = new Runnable() {
@@ -96,10 +108,17 @@ public class MainActivity extends Activity {
             String[] files = getAssets().list("audio");
             if (files != null) {
                 for (String f : files) {
-                    if (f.endsWith(".ogg") || f.endsWith(".mp3")) {
-                        String base = f.substring(0, f.lastIndexOf('.'));
-                        try { nums.add(Integer.parseInt(base)); } catch (NumberFormatException ignored) {}
-                    }
+                    int dot = f.lastIndexOf('.');
+                    if (dot <= 0) continue;
+                    String ext = f.substring(dot).toLowerCase(Locale.US);
+                    if (!(ext.equals(".ogg") || ext.equals(".mp3") || ext.equals(".m4a")
+                            || ext.equals(".webm") || ext.equals(".aac") || ext.equals(".opus"))) continue;
+                    String base = f.substring(0, dot);
+                    try {
+                        int n = Integer.parseInt(base);
+                        nums.add(n);
+                        assetNames.put(n, f);
+                    } catch (NumberFormatException ignored) {}
                 }
             }
         } catch (Exception ignored) {}
@@ -107,7 +126,7 @@ public class MainActivity extends Activity {
         return new JSONArray(nums).toString();
     }
 
-    /** Called from the page. Methods run on a WebView bridge thread, so they hop to the UI thread. */
+    /** Called from the page. Runs on a WebView bridge thread, so it hops to the UI thread. */
     public class Bridge {
 
         @JavascriptInterface
@@ -167,30 +186,69 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String state() {
-            return "{\"pos\":" + posMs + ",\"dur\":" + durMs + ",\"playing\":" + playing + "}";
+            String f = currentName == null ? "" : currentName;
+            return "{\"pos\":" + posMs + ",\"dur\":" + durMs + ",\"playing\":" + playing
+                    + ",\"preparing\":" + preparing + ",\"err\":\"" + errInfo + "\""
+                    + ",\"file\":\"" + f + "\"}";
         }
     }
 
     private void openInternal(int n) {
         releasePlayer();
-        AssetFileDescriptor afd = null;
-        try {
-            afd = getAssets().openFd(String.format(Locale.US, "audio/%03d.ogg", n));
-        } catch (IOException e) {
-            try {
-                afd = getAssets().openFd("audio/" + n + ".ogg");
-            } catch (IOException e2) {
-                notifyPage("__nativeError");
-                return;
-            }
+        errInfo = "";
+        final String name = assetNames.get(n);
+        currentName = name == null ? "" : name;
+        if (name == null) {
+            fail(-2, n);
+            return;
         }
+        preparing = true;
+        posMs = 0;
+        durMs = 0;
+
+        final File dir = new File(getFilesDir(), "audio");
+        final File target = new File(dir, name);
+
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = true;
+                try {
+                    if (!dir.exists()) dir.mkdirs();
+                    if (!target.exists() || target.length() == 0) {
+                        InputStream in = getAssets().open("audio/" + name);
+                        FileOutputStream out = new FileOutputStream(target);
+                        byte[] buf = new byte[64 * 1024];
+                        int r;
+                        while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+                        out.flush();
+                        out.close();
+                        in.close();
+                    }
+                    target.setLastModified(System.currentTimeMillis());
+                    pruneCache(dir, target);
+                } catch (Exception e) {
+                    ok = false;
+                }
+                final boolean ready = ok;
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        if (ready) prepareFile(target);
+                        else fail(-3, 0);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void prepareFile(File file) {
+        preparing = false;
         try {
             MediaPlayer player = new MediaPlayer();
             player.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
-            player.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            player.setDataSource(file.getAbsolutePath());
             player.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer m) {
                     durMs = m.getDuration();
@@ -209,19 +267,37 @@ public class MainActivity extends Activity {
             });
             player.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(MediaPlayer m, int what, int extra) {
-                    playing = false;
-                    notifyPage("__nativeError");
+                    fail(what, extra);
                     return true;
                 }
             });
             mp = player;
-            posMs = 0;
-            durMs = 0;
             player.prepareAsync();
         } catch (Exception e) {
-            notifyPage("__nativeError");
-        } finally {
-            try { afd.close(); } catch (IOException ignored) {}
+            fail(-4, 0);
+        }
+    }
+
+    private void fail(int what, int extra) {
+        preparing = false;
+        playing = false;
+        errInfo = what + "/" + extra;
+        notifyPage("__nativeError");
+    }
+
+    /** Keeps only the most recently used surah files so the app does not hold a second copy of everything. */
+    private void pruneCache(File dir, File keep) {
+        File[] files = dir.listFiles();
+        if (files == null || files.length <= KEEP_FILES) return;
+        List<File> list = new ArrayList<>(Arrays.asList(files));
+        Collections.sort(list, new Comparator<File>() {
+            @Override public int compare(File a, File b) {
+                return Long.compare(b.lastModified(), a.lastModified());
+            }
+        });
+        for (int i = KEEP_FILES; i < list.size(); i++) {
+            File f = list.get(i);
+            if (!f.equals(keep)) f.delete();
         }
     }
 
@@ -237,7 +313,7 @@ public class MainActivity extends Activity {
 
     private void releasePlayer() {
         if (mp != null) {
-            try { mp.stop(); } catch (Exception ignored) {}
+            try { mp.reset(); } catch (Exception ignored) {}
             try { mp.release(); } catch (Exception ignored) {}
             mp = null;
         }

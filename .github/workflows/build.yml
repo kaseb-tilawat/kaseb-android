@@ -47,17 +47,17 @@ jobs:
           test "$n" -eq 114
           test "$total" -gt 660000000
 
-      - name: Encode to Opus mono 16 kbps
+      - name: Encode to Opus mono 16 kbps in WebM
         run: |
           mkdir -p app/src/main/assets/audio
-          ls work/mp3/*.mp3 | xargs -P 4 -I{} sh -c 'f="{}"; b=$(basename "$f" .mp3); ffmpeg -v error -y -i "$f" -c:a libopus -b:a 16k -vbr on -ac 1 -application audio "app/src/main/assets/audio/$b.ogg"'
-          n=$(ls app/src/main/assets/audio/*.ogg | wc -l)
+          ls work/mp3/*.mp3 | xargs -P 4 -I{} sh -c 'f="{}"; b=$(basename "$f" .mp3); ffmpeg -v error -y -i "$f" -c:a libopus -b:a 16k -vbr on -ac 1 -application audio -f webm "app/src/main/assets/audio/$b.webm"'
+          n=$(ls app/src/main/assets/audio/*.webm | wc -l)
           total=$(du -cb app/src/main/assets/audio/*.ogg | tail -1 | cut -f1)
           echo "ogg files: $n, bytes: $total"
           echo "MB: $((total/1024/1024))"
           test "$n" -eq 114
           test "$total" -lt 240000000
-          find app/src/main/assets/audio -name '*.ogg' -size -20k | tee /tmp/small.txt
+          find app/src/main/assets/audio -name '*.webm' -size -20k | tee /tmp/small.txt
           test ! -s /tmp/small.txt
 
       - name: Verify every encoded file decodes and keeps its duration
@@ -65,7 +65,7 @@ jobs:
           bad=0
           for f in work/mp3/*.mp3; do
             b=$(basename "$f" .mp3)
-            o="app/src/main/assets/audio/$b.ogg"
+            o="app/src/main/assets/audio/$b.webm"
             d1=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
             d2=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$o")
             ffmpeg -v error -i "$o" -f null - 2>>/tmp/err.txt || { echo "DECODE ERROR: $o"; bad=1; }
@@ -90,10 +90,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp app/build/outputs/bundle/release/app-release.aab tilawat-kaseb-full.aab
-          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-compact.apk
-          ls -l tilawat-kaseb-full.aab tilawat-kaseb-compact.apk
-          md5sum tilawat-kaseb-full.aab tilawat-kaseb-compact.apk
-          gh release delete v7 --yes --cleanup-tag || true
-          gh release create v7 tilawat-kaseb-full.aab tilawat-kaseb-compact.apk \
-            --title "تلاوات الشيخ أحمد كاسب — النسخة الكاملة المضغوطة" \
-            --notes "كل السور جوه التطبيق بصوت Opus mono 16kbps، بدون إنترنت وبدون أي طلب شبكة. AAB للـPlay وAPK للتجربة على الموبايل. موقّعين بالمفتاح الدائم."
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb.apk
+          ls -l tilawat-kaseb-full.aab tilawat-kaseb.apk
+          md5sum tilawat-kaseb-full.aab tilawat-kaseb.apk
+          gh release delete v11 --yes --cleanup-tag || true
+          gh release create v11 tilawat-kaseb.apk tilawat-kaseb-full.aab \
+            --title "تلاوات الشيخ أحمد كاسب — النسخة الكاملة (WebM)" \
+            --notes "كل السور جوه التطبيق بصوت Opus mono 16kbps في حاوية WebM، بدون إنترنت وبدون أي طلب شبكة. موقّعين بالمفتاح الدائم."
