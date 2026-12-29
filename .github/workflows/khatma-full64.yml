@@ -1,0 +1,86 @@
+name: khatma-full
+
+on:
+  push:
+    branches: [khatma-full64]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KS_PW: ${{ secrets.KS_PW }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore signing key
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.jks.enc -out "$RUNNER_TEMP/keystore.jks" -pass env:KS_PW
+          keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
+          echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -hide_banner -version | head -2
+
+      - name: Download the 1446 khatma and extract all 114 surahs
+        run: |
+          curl -sSL --retry 3 -o /tmp/khatma.zip "https://archive.org/download/1446_20251219/%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D8%A3%D8%AD%D9%85%D8%AF%20%D9%83%D8%A7%D8%B3%D8%A8%20-%20%D8%AE%D8%AA%D9%85%D8%A9%201446.zip"
+          ls -l /tmp/khatma.zip
+          python3 tools/extract_khatma.py /tmp/khatma.zip /tmp/raw all
+          ls /tmp/raw | wc -l
+          du -cb /tmp/raw/*.m4a | tail -1
+
+      - name: Encode to AAC mono 52 kbps, cover art stripped
+        run: |
+          mkdir -p app/src/main/assets/audio
+          ls /tmp/raw/*.m4a | xargs -P 4 -I{} sh -c 'f="{}"; b=$(basename "$f" .m4a); ffmpeg -v error -y -i "$f" -map 0:a:0 -vn -c:a aac -profile:a aac_low -b:a 64k -ac 1 -ar 44100 -f mp4 "app/src/main/assets/audio/$b.m4a"'
+          n=$(ls app/src/main/assets/audio/*.m4a | wc -l)
+          total=$(du -cb app/src/main/assets/audio/*.m4a | tail -1 | cut -f1)
+          echo "audio files: $n, bytes: $total, MB: $((total/1024/1024))"
+          test "$n" -eq 114
+          test "$total" -lt 800000000
+          find app/src/main/assets/audio -type f -size -100k | tee /tmp/small.txt
+          test ! -s /tmp/small.txt
+
+      - name: Verify durations against the app table
+        run: python3 tools/verify_trial.py
+
+      - name: Set version 18 / 2.6
+        run: |
+          sed -i "s/versionCode [0-9]*/versionCode 18/; s/versionName '[^']*'/versionName '2.6'/" app/build.gradle
+          grep -n 'versionCode\|versionName\|applicationId' app/build.gradle
+          grep -q "applicationId 'com.kaseb.tilawat'" app/build.gradle
+
+      - name: Install Gradle
+        run: |
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Build release APK
+        run: gradle --no-daemon -p . assembleRelease
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-khatma1446.apk
+          ls -l tilawat-kaseb-khatma1446.apk
+          md5sum tilawat-kaseb-khatma1446.apk
+          gh release delete v15 --yes --cleanup-tag || true
+          gh release create v15 tilawat-kaseb-khatma1446.apk \
+            --title "تلاوات الشيخ أحمد كاسب — ختمة ١٤٤٦" \
+            --notes "١١٤ سورة من ختمة ١٤٤٦، AAC mono 64 كيلوبت (من المصدر 128 كيلوبت)، بدون إنترنت، موقّع release v1+v2+v3."
