@@ -29,6 +29,11 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
           echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
 
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
       - name: Download the 1446 khatma (AAC 128k) and extract the surahs
         run: |
           curl -sSL --retry 3 -o /tmp/khatma.zip "https://archive.org/download/1446_20251219/%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D8%A3%D8%AD%D9%85%D8%AF%20%D9%83%D8%A7%D8%B3%D8%A8%20-%20%D8%AE%D8%AA%D9%85%D8%A9%201446.zip"

@@ -592,7 +592,10 @@ function play(s) {
   errEl.hidden = true;
   player.classList.remove("hidden");
   nowTitle.textContent = "سورة " + s.name;
-  nowMeta.textContent = toAr(s.n) + " / ١١٤" + (hasAudio(s.n) ? (APP ? " · أوفلاين" : " · متخزنة") : "");
+  const source = APP ? (s.n >= 78 ? "جزء عمّ" : "ختمة ١٤٤٦ · AAC ١٢٨") : "";
+  nowMeta.textContent = toAr(s.n) + " / " + toAr(APP ? bundledSet.size : SURAHS.length) +
+    (hasAudio(s.n) ? (APP ? " · أوفلاين" : " · متخزنة") : "") +
+    (source ? " · " + source : "");
   audio.src = srcOf(s);
   audio.play().catch(() => {});
   store.set("last", s.n);
