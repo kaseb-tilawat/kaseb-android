@@ -1,0 +1,67 @@
+name: trial-apk
+
+on:
+  push:
+    branches: [trial]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KS_PW: ${{ secrets.KS_PW }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore signing key
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.jks.enc -out "$RUNNER_TEMP/keystore.jks" -pass env:KS_PW
+          keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
+          echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Fetch the three surahs at original quality (no re-encode)
+        run: |
+          mkdir -p app/src/main/assets/audio
+          for n in 002 003 108; do
+            curl -sSL --retry 3 --retry-delay 2 -o "app/src/main/assets/audio/$n.mp3" "https://archive.org/download/Ahmad-Kaseb/$n.mp3"
+          done
+          ls -l app/src/main/assets/audio
+          for f in app/src/main/assets/audio/*.mp3; do ffprobe -v error -show_entries format=duration,bit_rate -of csv=p=0 "$f" || exit 1; done
+          test "$(stat -c%s app/src/main/assets/audio/002.mp3)" -gt 40000000
+          test "$(stat -c%s app/src/main/assets/audio/003.mp3)" -gt 25000000
+
+      - name: Confirm the package id is the trial one
+        run: |
+          grep -n "applicationId" app/build.gradle
+          grep -q "applicationId 'com.kaseb.tilawat.trial'" app/build.gradle
+
+      - name: Install Gradle
+        run: |
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Build release APK
+        run: gradle --no-daemon -p . assembleRelease
+
+      - name: Publish trial APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-trial.apk
+          ls -l tilawat-kaseb-trial.apk
+          md5sum tilawat-kaseb-trial.apk
+          gh release delete trial --yes --cleanup-tag || true
+          gh release create trial tilawat-kaseb-trial.apk \
+            --title "تلاوات كاسب — نسخة تجريبية بالجودة الأصلية" \
+            --notes "تطبيق منفصل (com.kaseb.tilawat.trial) بيثبت جنب التطبيق الأساسي. ٣ سور بالجودة الأصلية من archive.org بدون أي إعادة ترميز: البقرة، آل عمران، الكوثر. بدون إنترنت."
