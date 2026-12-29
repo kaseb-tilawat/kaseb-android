@@ -253,6 +253,8 @@ public class MainActivity extends Activity {
                 @Override public void onPrepared(MediaPlayer m) {
                     durMs = m.getDuration();
                     posMs = 0;
+                    errInfo = "";
+                    notifyPage("__nativeClearError");
                     if (pendingPlay) {
                         try { m.start(); playing = true; } catch (Exception ignored) {}
                     }
@@ -267,6 +269,13 @@ public class MainActivity extends Activity {
             });
             player.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(MediaPlayer m, int what, int extra) {
+                    if (m != mp) return true;                 // a player we already replaced
+                    boolean stillPlaying = false;
+                    try { stillPlaying = m.isPlaying(); } catch (Exception ignored) {}
+                    if (stillPlaying || playing) {            // audio is fine: not a real failure
+                        errInfo = "";
+                        return true;
+                    }
                     fail(what, extra);
                     return true;
                 }
@@ -280,6 +289,9 @@ public class MainActivity extends Activity {
 
     private void fail(int what, int extra) {
         preparing = false;
+        boolean stillPlaying = false;
+        try { stillPlaying = mp != null && mp.isPlaying(); } catch (Exception ignored) {}
+        if (stillPlaying || playing) return;   // the audio is still running: show nothing
         playing = false;
         errInfo = what + "/" + extra;
         notifyPage("__nativeError");
@@ -313,9 +325,15 @@ public class MainActivity extends Activity {
 
     private void releasePlayer() {
         if (mp != null) {
-            try { mp.reset(); } catch (Exception ignored) {}
-            try { mp.release(); } catch (Exception ignored) {}
+            MediaPlayer old = mp;
             mp = null;
+            // Detach first: on some devices reset()/release() reports a spurious onError,
+            // which used to show a red banner while the next surah was playing fine.
+            try { old.setOnPreparedListener(null); } catch (Exception ignored) {}
+            try { old.setOnCompletionListener(null); } catch (Exception ignored) {}
+            try { old.setOnErrorListener(null); } catch (Exception ignored) {}
+            try { old.reset(); } catch (Exception ignored) {}
+            try { old.release(); } catch (Exception ignored) {}
         }
         playing = false;
         posMs = 0;

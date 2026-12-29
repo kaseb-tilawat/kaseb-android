@@ -276,9 +276,20 @@ function nativeAudio() {
 
   window.__nativeEnded = () => { playing = false; pos = dur; draw(); emit("ended"); };
   window.__nativeError = () => {
-    try { const st = JSON.parse(A.state()); window.__nativeErrInfo = (st.file ? st.file + " · " : "") + (st.err || ""); } catch (e) { window.__nativeErrInfo = ""; }
+    let st = {};
+    try { st = JSON.parse(A.state()); } catch (e) {}
+    window.__nativeErrInfo = (st.file ? st.file + " · " : "") + (st.err || "");
+    // If the player is still running, this is noise (e.g. a player we already replaced):
+    // keep playing and show nothing.
+    if (st.playing) { playing = true; draw(); hideError(); return; }
     playing = false; draw(); emit("error");
   };
+  window.__nativeClearError = () => { hideError(); };
+
+  function hideError() {
+    const e = document.getElementById("err");
+    if (e && !e.hidden) e.hidden = true;
+  }
 
   function draw() {
     if (ppBtn) ppBtn.textContent = playing ? "⏸" : "▶";
@@ -291,6 +302,7 @@ function nativeAudio() {
     try {
       const st = JSON.parse(A.state());
       pos = st.pos; dur = st.dur; playing = st.playing;
+      if (st.playing) hideError();   // never leave a stale red banner over a playing surah
       if (st.preparing) {
         if (!prepTimer) prepTimer = setTimeout(() => { if (!playing) toast("بجهّز السورة…"); }, 600);
       } else if (prepTimer) {
