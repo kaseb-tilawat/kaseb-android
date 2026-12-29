@@ -29,16 +29,21 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
           echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
 
-      - name: Fetch the three surahs at original quality (no re-encode)
+      - name: Fetch the surahs at original quality (no re-encode)
         run: |
           mkdir -p app/src/main/assets/audio
-          for n in 002 003 108; do
+          seq -f "%03g" 78 114 | grep -v '^099$' | xargs -P 6 -I{} sh -c 'curl -sSL --retry 3 --retry-delay 2 -o "app/src/main/assets/audio/{}.mp3" "https://archive.org/download/Ahmad-Kaseb/{}.mp3"'
+          curl -sSL --retry 3 --retry-delay 2 -o "app/src/main/assets/audio/99.mp3" "https://archive.org/download/Ahmad-Kaseb/99.mp3"
+          for n in 002 003; do
             curl -sSL --retry 3 --retry-delay 2 -o "app/src/main/assets/audio/$n.mp3" "https://archive.org/download/Ahmad-Kaseb/$n.mp3"
           done
-          ls -l app/src/main/assets/audio
+          ls app/src/main/assets/audio | wc -l
+          du -cb app/src/main/assets/audio/*.mp3 | tail -1
+          test "$(ls app/src/main/assets/audio/*.mp3 | wc -l)" -eq 39
           for f in app/src/main/assets/audio/*.mp3; do ffprobe -v error -show_entries format=duration,bit_rate -of csv=p=0 "$f" || exit 1; done
           test "$(stat -c%s app/src/main/assets/audio/002.mp3)" -gt 40000000
           test "$(stat -c%s app/src/main/assets/audio/003.mp3)" -gt 25000000
+          test "$(stat -c%s app/src/main/assets/audio/114.mp3)" -gt 200000
 
       - name: Confirm the package id is the trial one
         run: |
@@ -64,4 +69,4 @@ jobs:
           gh release delete trial --yes --cleanup-tag || true
           gh release create trial tilawat-kaseb-trial.apk \
             --title "تلاوات كاسب — نسخة تجريبية بالجودة الأصلية" \
-            --notes "تطبيق منفصل (com.kaseb.tilawat.trial) بيثبت جنب التطبيق الأساسي. ٣ سور بالجودة الأصلية من archive.org بدون أي إعادة ترميز: البقرة، آل عمران، الكوثر. بدون إنترنت."
+            --notes "تطبيق منفصل (com.kaseb.tilawat.trial) بيثبت جنب التطبيق الأساسي. البقرة + آل عمران + الجزء الثلاثين كامل (٧٨–١١٤) بالجودة الأصلية من archive.org بدون أي إعادة ترميز. بدون إنترنت."
