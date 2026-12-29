@@ -1,0 +1,104 @@
+name: trial-fix
+
+on:
+  push:
+    branches: [trial-fix]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KS_PW: ${{ secrets.KS_PW }}
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Inspect the published trial APK with the real SDK tools
+        run: |
+          curl -sSL -o app.apk "https://github.com/kaseb-tilawat/kaseb-android/releases/download/trial/tilawat-kaseb-trial.apk"
+          ls -l app.apk
+          md5sum app.apk
+          sha256sum app.apk
+          unzip -t app.apk | tail -2
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
+          echo "build-tools: $BT"
+          echo "===== aapt2 badging ====="
+          $BT/aapt2 dump badging app.apk | head -25 || true
+          echo "===== apksigner ====="
+          $BT/apksigner verify -v --print-certs app.apk || true
+          echo "===== zipalign check ====="
+          $BT/zipalign -c -v 4 app.apk | tail -8 || true
+          echo "===== zip entries ====="
+          unzip -l app.apk | tail -3
+
+  small:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore signing key
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.jks.enc -out "$RUNNER_TEMP/keystore.jks" -pass env:KS_PW
+          keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
+          echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Reuse the juz-30 audio from the published trial APK
+        run: |
+          mkdir -p app/src/main/assets/audio
+          curl -sSL --retry 3 -o trial.apk "https://github.com/kaseb-tilawat/kaseb-android/releases/download/trial/tilawat-kaseb-trial.apk"
+          unzip -o -q -j trial.apk 'assets/audio/0[7-9]*.m4a' 'assets/audio/1*.m4a' -d app/src/main/assets/audio
+          n=$(ls app/src/main/assets/audio | wc -l)
+          total=$(du -cb app/src/main/assets/audio/* | tail -1 | cut -f1)
+          echo "audio files: $n, bytes: $total, MB: $((total/1024/1024))"
+          ls app/src/main/assets/audio | head -3
+          test "$n" -eq 37
+
+      - name: Set versionCode 2
+        run: |
+          sed -i "s/versionCode [0-9]*/versionCode 2/; s/versionName '[^']*'/versionName '1.1-trial'/" app/build.gradle
+          grep -n 'versionCode\|versionName\|applicationId' app/build.gradle
+
+      - name: Install Gradle
+        run: |
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Build release APK
+        run: gradle --no-daemon -p . clean assembleRelease
+
+      - name: Verify the built APK before publishing
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb-trial-small.apk
+          ls -l tilawat-kaseb-trial-small.apk
+          md5sum tilawat-kaseb-trial-small.apk
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
+          $BT/aapt2 dump badging tilawat-kaseb-trial-small.apk | head -8
+          $BT/apksigner verify -v --print-certs tilawat-kaseb-trial-small.apk
+          $BT/zipalign -c -v 4 tilawat-kaseb-trial-small.apk | tail -3
+          unzip -t tilawat-kaseb-trial-small.apk | tail -1
+
+      - name: Publish the small trial APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete trial-small --yes --cleanup-tag || true
+          gh release create trial-small tilawat-kaseb-trial-small.apk \
+            --title "تلاوات كاسب — نسخة تجريبية صغيرة (جزء عمّ)" \
+            --notes "نفس التطبيق التجريبي (com.kaseb.tilawat.trial) بالجزء الثلاثين بس، للاختبار لو النسخة الكبيرة رفضت تتثبت."
