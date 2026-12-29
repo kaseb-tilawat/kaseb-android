@@ -1,0 +1,102 @@
+name: full-apk
+
+on:
+  push:
+    branches: [v8-webm]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KS_PW: ${{ secrets.KS_PW }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore signing key
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.jks.enc -out "$RUNNER_TEMP/keystore.jks" -pass env:KS_PW
+          keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
+          echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -hide_banner -version | head -2
+
+      - name: Fetch all 114 surahs (source mp3)
+        run: |
+          mkdir -p work/mp3
+          seq -f "%03g" 1 114 | grep -v '^099$' | xargs -P 8 -I{} sh -c 'curl -sSL --retry 3 --retry-delay 2 -o work/mp3/{}.mp3 "https://archive.org/download/Ahmad-Kaseb/{}.mp3"'
+          curl -sSL --retry 3 --retry-delay 2 -o work/mp3/99.mp3 "https://archive.org/download/Ahmad-Kaseb/99.mp3"
+          n=$(ls work/mp3/*.mp3 | wc -l)
+          total=$(du -cb work/mp3/*.mp3 | tail -1 | cut -f1)
+          echo "mp3 files: $n, bytes: $total"
+          test "$n" -eq 114
+          test "$total" -gt 660000000
+
+      - name: Encode all 114 surahs
+        run: |
+          mkdir -p app/src/main/assets/audio
+          ls work/mp3/*.mp3 | xargs -P 4 -I{} sh -c 'f="{}"; b=$(basename "$f" .mp3); ffmpeg -v error -y -i "$f" -c:a libopus -b:a 16k -vbr on -ac 1 -application audio -f webm "app/src/main/assets/audio/$b.webm"'
+          n=$(ls app/src/main/assets/audio/* | wc -l)
+          total=$(du -cb app/src/main/assets/audio/* | tail -1 | cut -f1)
+          echo "audio files: $n, bytes: $total, MB: $((total/1024/1024))"
+          test "$n" -eq 114
+          test "$total" -lt 240000000
+          find app/src/main/assets/audio -size -20k | tee /tmp/small.txt
+          test ! -s /tmp/small.txt
+
+      - name: Verify every encoded file decodes and keeps its duration
+        run: |
+          bad=0
+          for f in work/mp3/*.mp3; do
+            b=$(basename "$f" .mp3)
+            o=$(ls app/src/main/assets/audio/$b.* 2>/dev/null | head -1)
+            if [ -z "$o" ]; then echo "MISSING $b"; bad=1; continue; fi
+            d1=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
+            d2=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$o")
+            ffmpeg -v error -i "$o" -f null - 2>>/tmp/err.txt || { echo "DECODE ERROR: $o"; bad=1; }
+            python3 -c "import sys;a=float(sys.argv[1]);b=float(sys.argv[2]);sys.exit(0 if abs(a-b)/max(a,1.0)<=0.02 else 1)" "$d1" "$d2" || { echo "DURATION MISMATCH $b: $d1 vs $d2"; bad=1; }
+          done
+          if [ -s /tmp/err.txt ]; then echo "ffmpeg errors:"; head -20 /tmp/err.txt; fi
+          test "$bad" -eq 0
+          echo "all 114 files decode cleanly"
+
+      - name: Set version
+        run: |
+          sed -i "s/versionCode [0-9]*/versionCode 13/; s/versionName '[^']*'/versionName '2.0'/" app/build.gradle
+          grep -n 'versionCode\|versionName' app/build.gradle
+
+      - name: Install Gradle
+        run: |
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Build release AAB and APK
+        run: gradle --no-daemon -p . bundleRelease assembleRelease
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/bundle/release/app-release.aab tilawat-kaseb-full.aab
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb.apk
+          ls -l tilawat-kaseb-full.aab tilawat-kaseb.apk
+          md5sum tilawat-kaseb-full.aab tilawat-kaseb.apk
+          gh release delete v8-webm --yes --cleanup-tag || true
+          gh release create v8-webm tilawat-kaseb.apk tilawat-kaseb-full.aab \
+            --title "تلاوات الشيخ أحمد كاسب — النسخة الكاملة (Opus/WebM)" \
+            --notes "كل السور جوه التطبيق، Opus mono 16k في WebM. بدون إنترنت. موقّع release v1+v2+v3."
