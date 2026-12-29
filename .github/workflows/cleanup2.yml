@@ -1,16 +1,24 @@
 name: cleanup2
+
 on:
   push:
     branches: [cleanup2]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   del:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Delete v14 release and tag
+      - name: Delete v14 and the v15 tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -x
           gh release delete v14 --yes --cleanup-tag || echo "v14 release not found"
           gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/v14" || echo "v14 tag already gone"
           gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/v15" || echo "v15 tag already gone"
