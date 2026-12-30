@@ -1,0 +1,86 @@
+name: v17
+
+on:
+  push:
+    branches: [v17]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KS_PW: ${{ secrets.KS_PW }}
+  V16_APK: "https://github.com/kaseb-tilawat/kaseb-android/releases/download/v16/tilawat-kaseb.apk"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore signing key
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.jks.enc -out "$RUNNER_TEMP/keystore.jks" -pass env:KS_PW
+          keytool -list -keystore "$RUNNER_TEMP/keystore.jks" -storepass "$KS_PW" | head -4
+          echo "KS_PATH=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+
+      - name: Reuse the v16 audio (no re-encode)
+        run: |
+          curl -sSL --retry 5 --max-time 900 -o /tmp/v16.apk "$V16_APK"
+          ls -l /tmp/v16.apk
+          md5sum /tmp/v16.apk
+          mkdir -p app/src/main/assets
+          unzip -o -q /tmp/v16.apk 'assets/audio/*' -d /tmp/x
+          mv /tmp/x/assets/audio app/src/main/assets/audio
+          n=$(ls app/src/main/assets/audio/*.m4a | wc -l)
+          total=$(du -cb app/src/main/assets/audio/*.m4a | tail -1 | cut -f1)
+          echo "audio files: $n, bytes: $total"
+          test "$n" -eq 114
+          test "$total" -gt 700000000
+          test "$total" -lt 820000000
+
+      - name: Set version 20 / 2.8
+        run: |
+          sed -i "s/versionCode [0-9]*/versionCode 20/; s/versionName '[^']*'/versionName '2.8'/" app/build.gradle
+          grep -n 'versionCode\|versionName\|applicationId' app/build.gradle
+          grep -q "applicationId 'com.kaseb.tilawat'" app/build.gradle
+
+      - name: Install Gradle
+        run: |
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Build release APK
+        run: gradle --no-daemon -p . assembleRelease
+
+      - name: Verify the APK with the real SDK tools
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk tilawat-kaseb.apk
+          ls -l tilawat-kaseb.apk
+          md5sum tilawat-kaseb.apk
+          unzip -t tilawat-kaseb.apk | tail -1
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
+          echo "===== badging ====="
+          $BT/aapt2 dump badging tilawat-kaseb.apk | head -6
+          echo "===== permissions ====="
+          $BT/aapt2 dump permissions tilawat-kaseb.apk
+          echo "===== signature ====="
+          $BT/apksigner verify -v --print-certs tilawat-kaseb.apk
+          echo "===== alignment ====="
+          $BT/zipalign -c -v 4 tilawat-kaseb.apk | tail -2
+
+      - name: Publish v17
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v17 --yes --cleanup-tag || true
+          gh release create v17 tilawat-kaseb.apk \
+            --title "تلاوات الشيخ أحمد كاسب — ٢.٨ (إشعار الشاشة المقفولة)" \
+            --notes "نفس صوت ٢.٧ بالظبط (بدون إعادة ترميز) + إصلاح إشعار الشاشة المقفولة: قناة الإشعارات LOW ومتجددة، الإشعار ظاهر على الشاشة المقفولة، MediaSession مربوطة بفتح التطبيق، وأزرار التشغيل من الشاشة المقفولة."

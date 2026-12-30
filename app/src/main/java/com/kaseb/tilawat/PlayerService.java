@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -119,7 +120,7 @@ public class PlayerService extends Service {
         listBundledSurahs();
         createChannel();
         setupSession();
-        startForeground(NOTIF_ID, buildNotification());
+        startForegroundCompat(buildNotification());
         ui.post(ticker);
     }
 
@@ -132,7 +133,7 @@ public class PlayerService extends Service {
         } else if (ACTION_PREV.equals(action)) {
             step(-1);
         }
-        startForeground(NOTIF_ID, buildNotification());
+        startForegroundCompat(buildNotification());
         return START_STICKY;
     }
 
@@ -450,6 +451,7 @@ public class PlayerService extends Service {
             @Override public void onSkipToPrevious() { prev(); }
             @Override public void onSeekTo(long pos) { seekTo((int) pos); }
         });
+        session.setSessionActivity(openAppIntent());
         session.setActive(true);
         updateState();
     }
@@ -458,10 +460,30 @@ public class PlayerService extends Service {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+        NotificationChannel existing = nm.getNotificationChannel(CHANNEL_ID);
+        // A channel keeps the importance it was created with, so one made by an older build has to
+        // be removed and made again before the new importance applies on a phone that already has it.
+        if (existing != null && existing.getImportance() > NotificationManager.IMPORTANCE_LOW) {
+            nm.deleteNotificationChannel(CHANNEL_ID);
+            existing = null;
+        }
+        if (existing != null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "تشغيل التلاوات",
                 NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        ch.enableVibration(false);
+        ch.setSound(null, null);
         nm.createNotificationChannel(ch);
+    }
+
+    /** The notification has to be posted as a media playback service on Android 10 and later. */
+    private void startForegroundCompat(Notification n) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        } else {
+            startForeground(NOTIF_ID, n);
+        }
     }
 
     private PendingIntent serviceIntent(String action) {
@@ -477,18 +499,24 @@ public class PlayerService extends Service {
                 serviceIntent(action)).build();
     }
 
-    private Notification buildNotification() {
+    private PendingIntent openAppIntent() {
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
-        PendingIntent content = PendingIntent.getActivity(this, 0, open, flags);
+        return PendingIntent.getActivity(this, 0, open, flags);
+    }
+
+    private Notification buildNotification() {
+        PendingIntent content = openAppIntent();
 
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
 
         b.setSmallIcon(R.drawable.ic_notif)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setShowWhen(false)
                 .setContentTitle(currentN == 0 ? "تلاوات الشيخ أحمد كاسب" : nameOf(currentN))
                 .setContentText("الشيخ أحمد كاسب")
                 .setContentIntent(content)
